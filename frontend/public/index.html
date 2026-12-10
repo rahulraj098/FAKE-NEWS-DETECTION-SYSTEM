@@ -1,0 +1,2386 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Fake News Detector — AI XAI 1.0</title>
+  
+  <!-- Google Fonts: Inter & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+
+  <!-- Tailwind CSS CDN with custom config -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            navy: {
+              950: '#070b14',
+              900: '#0d1322',
+              850: '#11192e',
+              800: '#1e293b',
+              700: '#334155',
+            },
+            brand: {
+              400: '#a78bfa',
+              500: '#8b5cf6',
+              600: '#7c3aed',
+              700: '#6d28d9',
+            },
+            tomato: {
+              50: '#fff1f2',
+              500: '#f43f5e',
+              600: '#e11d48',
+              700: '#be123c',
+            }
+          }
+        }
+      }
+    }
+  </script>
+
+  <!-- React 18 & ReactDOM CDN -->
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  
+  <!-- Babel Standalone for JSX compilation -->
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <style>
+    /* Custom Scrollbar */
+    ::-webkit-scrollbar {
+      width: 7px;
+      height: 7px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #070b14;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #1e293b;
+      border-radius: 4px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #334155;
+    }
+
+    /* Print styles */
+    @media print {
+      body {
+        background-color: #ffffff !important;
+        color: #000000 !important;
+      }
+      .no-print {
+        display: none !important;
+      }
+      .print-card {
+        border: 1px solid #ccc !important;
+        background: #fff !important;
+        color: #000 !important;
+        box-shadow: none !important;
+      }
+    }
+
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .animate-fade-in {
+      animation: fadeIn 0.35s ease-out forwards;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col bg-[#070b14] text-slate-100 antialiased selection:bg-brand-500/30 selection:text-brand-100">
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useMemo, useRef } = React;
+
+    // Detect API Base URL
+    const API_BASE = (window.location.port === '5500' || window.location.port === '5501')
+      ? 'http://127.0.0.1:8000'
+      : window.location.origin;
+
+    const SAMPLES = {
+      real: "The Federal Reserve announced an interest rate decision today, keeping benchmark rates steady following the latest inflation report. Central bank officials emphasize data-dependent decision making regarding monetary policy adjustments heading into the next fiscal quarter, citing stable employment statistics and manufacturing output data.",
+      fake: "SHOCKING PROOF: Miracle berry discovered in Amazon rainforest burns 50 pounds of fat overnight with NO diet or exercise! BOMBSHELL REVELATION: Big Pharma suppressed this secret natural cure to keep patients sick forever! WATCH VIDEO BEFORE THE GOVERNMENT BANS THIS PAGE!",
+      nepal_flood: "Nepal is not affected by flood and there is no rain damage in Kathmandu.",
+      url_sample: "https://en.wikipedia.org/wiki/Artificial_intelligence",
+      bbc_sample: "Special investigative report aired on BBC News World Service regarding international humanitarian relief negotiations in Geneva."
+    };
+
+    function App() {
+      // Tabs: 'analyzer' | 'platforms' | 'history'
+      const [activeTab, setActiveTab] = useState('analyzer');
+      const [inputMode, setInputMode] = useState('text'); // 'text' | 'url'
+      const [inputText, setInputText] = useState('');
+      const [inputUrl, setInputUrl] = useState('');
+      const [loading, setLoading] = useState(false);
+      const [error, setError] = useState(null);
+      const [result, setResult] = useState(null);
+      
+      // Live Investigation State
+      const [investigationLoading, setInvestigationLoading] = useState(false);
+      const [investigationResult, setInvestigationResult] = useState(null);
+      const [investigationError, setInvestigationError] = useState(null);
+      const [investigationStage, setInvestigationStage] = useState('');
+      const [investigationExpanded, setInvestigationExpanded] = useState(true);
+      
+      // Platform & Media Ratings Hub State
+      const [platforms, setPlatforms] = useState([]);
+      const [platformCategory, setPlatformCategory] = useState('ALL');
+      const [platformSearch, setPlatformSearch] = useState('');
+      const [platformTier, setPlatformTier] = useState('ALL');
+      const [platformSort, setPlatformSort] = useState('tomatometer');
+      const [selectedPlatform, setSelectedPlatform] = useState(null);
+      const [detailsModalOpen, setDetailsModalOpen] = useState(false);
+      const [rateModalOpen, setRateModalOpen] = useState(false);
+      const [userStars, setUserStars] = useState(5);
+      const [userHoverStars, setUserHoverStars] = useState(0);
+      const [userReviewText, setUserReviewText] = useState('');
+      const [ratingSubmitting, setRatingSubmitting] = useState(false);
+      const [ratingSuccessMsg, setRatingSuccessMsg] = useState(null);
+
+      // Model Metrics & Health
+      const [metrics, setMetrics] = useState(null);
+      const [academicMetricsModalOpen, setAcademicMetricsModalOpen] = useState(false);
+      const [health, setHealth] = useState({ status: 'checking', model_loaded: false });
+      
+      // History State
+      const [history, setHistory] = useState([]);
+      const [historySearch, setHistorySearch] = useState('');
+      const [historyFilter, setHistoryFilter] = useState('ALL');
+      const [printModalOpen, setPrintModalOpen] = useState(false);
+
+      const resultRef = useRef(null);
+      const investigationRef = useRef(null);
+      const xaiRef = useRef(null);
+
+      // On Mount: Load Health, Metrics, History & Platforms
+      useEffect(() => {
+        checkHealth();
+        loadMetrics();
+        loadPlatforms();
+        loadLocalHistory();
+
+        const healthInterval = setInterval(checkHealth, 30000);
+        return () => clearInterval(healthInterval);
+      }, []);
+
+      const checkHealth = async () => {
+        try {
+          const res = await fetch(`${API_BASE}/health`);
+          if (res.ok) {
+            const data = await res.json();
+            setHealth(data);
+          } else {
+            setHealth({ status: 'OFFLINE', model_loaded: false });
+          }
+        } catch {
+          setHealth({ status: 'OFFLINE', model_loaded: false });
+        }
+      };
+
+      const loadMetrics = async () => {
+        try {
+          const res = await fetch(`${API_BASE}/metrics`);
+          if (res.ok) {
+            const data = await res.json();
+            setMetrics(data);
+          }
+        } catch (e) {
+          console.warn("Could not load metrics:", e);
+        }
+      };
+
+      const loadPlatforms = async () => {
+        try {
+          const res = await fetch(`${API_BASE}/platforms`);
+          if (res.ok) {
+            const data = await res.json();
+            setPlatforms(data);
+          }
+        } catch (e) {
+          console.warn("Could not load platforms:", e);
+        }
+      };
+
+      const loadLocalHistory = () => {
+        try {
+          const saved = localStorage.getItem('fake_news_detector_history');
+          if (saved) {
+            setHistory(JSON.parse(saved));
+          }
+        } catch (e) {
+          console.warn("Error loading history from localStorage:", e);
+        }
+      };
+
+      const saveToHistory = (item) => {
+        try {
+          const entry = {
+            id: Date.now().toString(),
+            timestamp: new Date().toISOString(),
+            input_mode: inputMode,
+            title_snippet: item.article_title || (item.input_text.slice(0, 90) + (item.input_text.length > 90 ? '...' : '')),
+            domain: item.domain || null,
+            label: item.label,
+            predicted_class: item.predicted_class,
+            credibility_score: item.credibility_score,
+            confidence: item.confidence,
+            fake_probability: item.fake_probability,
+            real_probability: item.real_probability,
+            decision_score: item.decision_score,
+            word_count: item.word_count,
+            detected_platform: item.detected_platform || null,
+            full_result: item
+          };
+          const updated = [entry, ...history.slice(0, 49)];
+          setHistory(updated);
+          localStorage.setItem('fake_news_detector_history', JSON.stringify(updated));
+        } catch (e) {
+          console.warn("Failed saving history to localStorage:", e);
+        }
+      };
+
+      const deleteHistoryItem = (id) => {
+        const updated = history.filter(h => h.id !== id);
+        setHistory(updated);
+        localStorage.setItem('fake_news_detector_history', JSON.stringify(updated));
+      };
+
+      const clearAllHistory = () => {
+        if (window.confirm("Are you sure you want to clear your entire analysis history?")) {
+          setHistory([]);
+          localStorage.removeItem('fake_news_detector_history');
+        }
+      };
+
+      // Primary Prediction Form Handler
+      const handleAnalyze = async (e) => {
+        if (e) e.preventDefault();
+        setError(null);
+
+        if (inputMode === 'text') {
+          const trimmed = inputText.trim();
+          if (trimmed.length < 5) {
+            setError("Please enter at least 5 characters of news headline or article body.");
+            return;
+          }
+          if (trimmed.length > 50000) {
+            setError("Input text exceeds the maximum 50,000 characters limit.");
+            return;
+          }
+        } else {
+          const trimmedUrl = inputUrl.trim();
+          if (!trimmedUrl) {
+            setError("Please enter a valid article URL.");
+            return;
+          }
+          if (!/^https?:\/\//i.test(trimmedUrl)) {
+            setError("URL must begin with http:// or https://");
+            return;
+          }
+        }
+
+        setLoading(true);
+        setInvestigationResult(null);
+        setInvestigationError(null);
+        const endpoint = inputMode === 'text' ? '/predict-text' : '/predict-url';
+        const payload = inputMode === 'text' ? { text: inputText.trim() } : { url: inputUrl.trim() };
+
+        try {
+          const res = await fetch(`${API_BASE}${endpoint}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+
+          const data = await res.json();
+          if (!res.ok) {
+            throw new Error(data.detail || "Analysis request failed.");
+          }
+
+          const enhancedResult = {
+            ...data,
+            input_text: inputMode === 'text' ? inputText : (data.article_title || inputUrl),
+            input_mode: inputMode
+          };
+
+          setResult(enhancedResult);
+          saveToHistory(enhancedResult);
+
+          // ── AUTO-TRIGGER LIVE INVESTIGATION ──────────────────────────────
+          setInvestigationResult(null);
+          setInvestigationError(null);
+          setInvestigationLoading(true);
+          setInvestigationStage('Extracting claim & entities...');
+
+          // Run investigation asynchronously after ML result is shown
+          (async () => {
+            try {
+              const textToInvestigate = inputMode === 'text'
+                ? inputText.trim()
+                : (data.article_title || data.url || inputUrl.trim());
+
+              setInvestigationStage('Searching Google News RSS...');
+              await new Promise(r => setTimeout(r, 300));
+              setInvestigationStage('Retrieving DuckDuckGo News...');
+
+              const invRes = await fetch(`${API_BASE}/investigate`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  text: textToInvestigate,
+                  ml_label: data.label,
+                  ml_confidence: data.confidence,
+                })
+              });
+
+              setInvestigationStage('Classifying evidence & building verdict...');
+
+              if (invRes.ok) {
+                const invData = await invRes.json();
+                setInvestigationResult(invData);
+              } else {
+                const errData = await invRes.json().catch(() => ({}));
+                setInvestigationError(errData.detail || 'Investigation service temporarily unavailable.');
+              }
+            } catch (err) {
+              setInvestigationError('Could not reach investigation service: ' + err.message);
+            } finally {
+              setInvestigationLoading(false);
+              setInvestigationStage('');
+            }
+          })();
+          // ── END INVESTIGATION ─────────────────────────────────────────────
+
+          setTimeout(() => {
+            if (resultRef.current) {
+              resultRef.current.scrollIntoView({ behavior: 'smooth' });
+            }
+          }, 100);
+
+        } catch (err) {
+          setError(err.message || "Failed to communicate with FastAPI backend. Ensure the server is running on http://127.0.0.1:8000.");
+        } finally {
+          setLoading(false);
+        }
+      };
+
+      const loadPreset = (type) => {
+        setError(null);
+        if (type === 'real') {
+          setInputMode('text');
+          setInputText(SAMPLES.real);
+        } else if (type === 'fake') {
+          setInputMode('text');
+          setInputText(SAMPLES.fake);
+        } else if (type === 'nepal') {
+          setInputMode('text');
+          setInputText(SAMPLES.nepal_flood);
+        } else if (type === 'url') {
+          setInputMode('url');
+          setInputUrl(SAMPLES.url_sample);
+        } else if (type === 'bbc') {
+          setInputMode('text');
+          setInputText(SAMPLES.bbc_sample);
+        }
+      };
+
+      const clearInput = () => {
+        if (inputMode === 'text') setInputText('');
+        else setInputUrl('');
+        setError(null);
+      };
+
+      const reloadFromHistory = (item) => {
+        setResult(item.full_result);
+        setActiveTab('analyzer');
+        setTimeout(() => {
+          if (resultRef.current) {
+            resultRef.current.scrollIntoView({ behavior: 'smooth' });
+          }
+        }, 100);
+      };
+
+      // Submit user rating for a platform
+      const handleSubmitPlatformRating = async (e) => {
+        if (e) e.preventDefault();
+        if (!selectedPlatform) return;
+
+        setRatingSubmitting(true);
+        setRatingSuccessMsg(null);
+
+        try {
+          const res = await fetch(`${API_BASE}/platforms/${selectedPlatform.id}/rate`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              stars: userStars,
+              review_text: userReviewText.trim() || undefined
+            })
+          });
+
+          if (res.ok) {
+            const data = await res.json();
+            setRatingSuccessMsg(`Your ${userStars}-star rating was recorded! Audience score updated to ${data.new_audience_score}%.`);
+            await loadPlatforms(); // Refresh platform data
+            setTimeout(() => {
+              setRateModalOpen(false);
+              setRatingSuccessMsg(null);
+              setUserReviewText('');
+            }, 1800);
+          } else {
+            const errData = await res.json();
+            alert(errData.detail || "Failed to submit rating.");
+          }
+        } catch (err) {
+          alert("Error submitting rating: " + err.message);
+        } finally {
+          setRatingSubmitting(false);
+        }
+      };
+
+      // Filtered & Sorted Platforms
+      const filteredPlatforms = useMemo(() => {
+        return platforms.filter(p => {
+          // Category filter
+          if (platformCategory !== 'ALL' && p.category !== platformCategory) return false;
+          
+          // Tier filter
+          if (platformTier === 'CERTIFIED' && p.tomatometer_score < 80) return false;
+          if (platformTier === 'MIXED' && (p.tomatometer_score < 50 || p.tomatometer_score >= 80)) return false;
+          if (platformTier === 'ROTTEN' && p.tomatometer_score >= 50) return false;
+
+          // Search query
+          if (platformSearch) {
+            const q = platformSearch.toLowerCase();
+            const matchName = p.name.toLowerCase().includes(q);
+            const matchTagline = p.tagline.toLowerCase().includes(q);
+            const matchAired = p.aired_on.toLowerCase().includes(q);
+            const matchMedium = p.medium.toLowerCase().includes(q);
+            if (!matchName && !matchTagline && !matchAired && !matchMedium) return false;
+          }
+
+          return true;
+        }).sort((a, b) => {
+          if (platformSort === 'tomatometer') return b.tomatometer_score - a.tomatometer_score;
+          if (platformSort === 'audience') return b.audience_score - a.audience_score;
+          if (platformSort === 'reviews') return b.total_reviews - a.total_reviews;
+          return 0;
+        });
+      }, [platforms, platformCategory, platformTier, platformSearch, platformSort]);
+
+      // Filtered history list
+      const filteredHistory = useMemo(() => {
+        return history.filter(item => {
+          const matchesFilter = historyFilter === 'ALL' || item.label === historyFilter;
+          const matchesSearch = !historySearch || 
+            item.title_snippet.toLowerCase().includes(historySearch.toLowerCase()) ||
+            (item.domain && item.domain.toLowerCase().includes(historySearch.toLowerCase()));
+          return matchesFilter && matchesSearch;
+        });
+      }, [history, historyFilter, historySearch]);
+
+      return (
+        <div className="min-h-screen flex flex-col justify-between">
+          {/* HEADER BAR */}
+          <header className="border-b border-navy-800 bg-navy-950/90 backdrop-blur sticky top-0 z-40 no-print">
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-4">
+              
+              {/* Product Identity */}
+              <div className="flex items-center space-x-3.5">
+                <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-brand-600 to-rose-600 flex items-center justify-center shadow-lg shadow-rose-500/20 border border-rose-400/30">
+                  <span className="text-xl">🍅</span>
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h1 className="text-base sm:text-lg font-bold text-white tracking-tight">Fake News Detector</h1>
+                    <span className="bg-brand-500/10 text-brand-400 text-[11px] font-semibold px-2 py-0.5 rounded-md border border-brand-500/20">AI XAI 1.0</span>
+                  </div>
+                  <p className="text-xs text-slate-400">Explainable AI & Media Reliability Index</p>
+                </div>
+              </div>
+
+              {/* Navigation Tabs (Model Performance replaced with Platform Ratings) */}
+              <nav className="flex items-center space-x-1.5 bg-navy-900 p-1 rounded-xl border border-navy-800 text-xs font-medium">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('analyzer')}
+                  className={`px-3.5 py-1.5 rounded-lg transition-all flex items-center space-x-1.5 ${
+                    activeTab === 'analyzer' 
+                      ? 'bg-brand-600 text-white shadow' 
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
+                  </svg>
+                  <span>Analyzer</span>
+                </button>
+
+                {/* THE NEW PLATFORM RATINGS TAB */}
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('platforms')}
+                  className={`px-3.5 py-1.5 rounded-lg transition-all flex items-center space-x-1.5 ${
+                    activeTab === 'platforms' 
+                      ? 'bg-gradient-to-r from-rose-600 to-red-600 text-white shadow-lg shadow-rose-600/30' 
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <span className="text-sm">🍅</span>
+                  <span>Platform Ratings</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('history')}
+                  className={`px-3.5 py-1.5 rounded-lg transition-all flex items-center space-x-1.5 relative ${
+                    activeTab === 'history' 
+                      ? 'bg-brand-600 text-white shadow' 
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                  </svg>
+                  <span>History</span>
+                  {history.length > 0 && (
+                    <span className="ml-1 px-1.5 py-0.2 bg-navy-800 text-slate-300 rounded-full text-[10px] font-mono">
+                      {history.length}
+                    </span>
+                  )}
+                </button>
+              </nav>
+
+              {/* Status & Academic Metrics Pill */}
+              <div className="flex items-center space-x-2.5">
+                <button
+                  type="button"
+                  onClick={() => setAcademicMetricsModalOpen(true)}
+                  className="px-2.5 py-1 rounded-lg border border-navy-700 bg-navy-900/60 hover:bg-navy-800 text-[11px] text-slate-300 hover:text-white transition flex items-center space-x-1"
+                  title="View Scikit-Learn Model Evaluation & Confusion Matrix"
+                >
+                  <span>🔬</span>
+                  <span>ML Metrics (95.6%)</span>
+                </button>
+
+                {health.status === 'OK' ? (
+                  <div className="flex items-center space-x-1.5 px-2.5 py-1 rounded-full bg-emerald-950/60 border border-emerald-800/60 text-emerald-400 text-xs">
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                    <span className="font-mono text-[11px]">API Online</span>
+                  </div>
+                ) : (
+                  <div className="flex items-center space-x-1.5 px-2.5 py-1 rounded-full bg-rose-950/60 border border-rose-800/60 text-rose-400 text-xs">
+                    <span className="w-2 h-2 rounded-full bg-rose-400"></span>
+                    <span className="font-mono text-[11px]">API Offline</span>
+                  </div>
+                )}
+              </div>
+
+            </div>
+          </header>
+
+          {/* MAIN APPLICATION CONTAINER */}
+          <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-8">
+            
+            {/* ========================================================= */}
+            {/* TAB 1: NEWS ANALYZER */}
+            {/* ========================================================= */}
+            {activeTab === 'analyzer' && (
+              <div className="space-y-8 animate-fade-in">
+                
+                {/* News Input Card */}
+                <div className="bg-navy-900/80 border border-navy-800 rounded-2xl p-6 sm:p-8 shadow-xl">
+                  
+                  {/* Mode Selector Tabs */}
+                  <div className="flex items-center justify-between flex-wrap gap-4 mb-6 pb-4 border-b border-navy-800">
+                    <div className="flex items-center space-x-2 bg-navy-950 p-1 rounded-xl border border-navy-800 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => { setInputMode('text'); setError(null); }}
+                        className={`px-4 py-2 rounded-lg font-semibold transition flex items-center space-x-2 ${
+                          inputMode === 'text' 
+                            ? 'bg-brand-600 text-white shadow' 
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                        </svg>
+                        <span>Analyze Text</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => { setInputMode('url'); setError(null); }}
+                        className={`px-4 py-2 rounded-lg font-semibold transition flex items-center space-x-2 ${
+                          inputMode === 'url' 
+                            ? 'bg-brand-600 text-white shadow' 
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
+                        </svg>
+                        <span>Analyze URL</span>
+                      </button>
+                    </div>
+
+                    {/* Quick Preset Chips */}
+                    <div className="flex items-center flex-wrap gap-2 text-xs">
+                      <span className="text-slate-500 font-medium">Load sample:</span>
+                      <button
+                        type="button"
+                        onClick={() => loadPreset('real')}
+                        className="px-2.5 py-1 bg-emerald-950/40 text-emerald-300 border border-emerald-800/40 rounded-lg hover:bg-emerald-900/50 transition"
+                      >
+                        Authentic News
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => loadPreset('fake')}
+                        className="px-2.5 py-1 bg-rose-950/40 text-rose-300 border border-rose-800/40 rounded-lg hover:bg-rose-900/50 transition"
+                      >
+                        Clickbait Deceptive
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => loadPreset('bbc')}
+                        className="px-2.5 py-1 bg-amber-950/40 text-amber-300 border border-amber-800/40 rounded-lg hover:bg-amber-900/50 transition"
+                      >
+                        Aired on BBC
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => loadPreset('url')}
+                        className="px-2.5 py-1 bg-indigo-950/40 text-indigo-300 border border-indigo-800/40 rounded-lg hover:bg-indigo-900/50 transition"
+                      >
+                        Sample URL
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Input Fields */}
+                  <form onSubmit={handleAnalyze} className="space-y-4">
+                    {inputMode === 'text' ? (
+                      <div className="relative">
+                        <textarea
+                          rows={6}
+                          value={inputText}
+                          onChange={(e) => setInputText(e.target.value)}
+                          placeholder="Paste a news headline, article excerpt, or statement here to evaluate credibility and extract feature contributions..."
+                          className="w-full bg-navy-950/90 border border-navy-800 rounded-xl p-4 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-brand-500/80 transition resize-y font-sans leading-relaxed"
+                        />
+                        <div className="flex justify-between items-center text-[11px] text-slate-500 mt-1 px-1 font-mono">
+                          <span>{inputText.trim().split(/\s+/).filter(Boolean).length} words</span>
+                          <span>{inputText.length} / 50,000 characters</span>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        <div className="relative">
+                          <input
+                            type="url"
+                            value={inputUrl}
+                            onChange={(e) => setInputUrl(e.target.value)}
+                            placeholder="https://www.reuters.com/... or https://en.wikipedia.org/wiki/..."
+                            className="w-full bg-navy-950/90 border border-navy-800 rounded-xl px-4 py-3.5 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-brand-500/80 transition font-mono"
+                          />
+                        </div>
+                        <p className="text-xs text-slate-400 flex items-center space-x-1.5">
+                          <svg className="w-3.5 h-3.5 text-brand-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                          </svg>
+                          <span>Protected by anti-SSRF defenses (localhost and internal network targets are blocked).</span>
+                        </p>
+                      </div>
+                    )}
+
+                    {/* Error Notice */}
+                    {error && (
+                      <div className="p-3.5 bg-rose-950/40 border border-rose-800/60 rounded-xl text-rose-300 text-xs flex items-center space-x-2">
+                        <svg className="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                        </svg>
+                        <span>{error}</span>
+                      </div>
+                    )}
+
+                    {/* Action Buttons */}
+                    <div className="flex items-center justify-end space-x-3 pt-2">
+                      {(inputText || inputUrl) && (
+                        <button
+                          type="button"
+                          onClick={clearInput}
+                          className="px-4 py-2 text-xs font-semibold text-slate-400 hover:text-white transition"
+                        >
+                          Clear
+                        </button>
+                      )}
+
+                      <button
+                        type="submit"
+                        disabled={loading}
+                        className={`px-6 py-2.5 rounded-xl font-bold text-xs uppercase tracking-wider text-white transition flex items-center space-x-2 shadow-lg shadow-brand-500/25 ${
+                          loading 
+                            ? 'bg-brand-700 cursor-not-allowed opacity-75' 
+                            : 'bg-gradient-to-r from-brand-600 to-indigo-600 hover:from-brand-500 hover:to-indigo-500 active:scale-95'
+                        }`}
+                      >
+                        {loading ? (
+                          <>
+                            <svg className="animate-spin -ml-1 mr-2 h-4 w-4 text-white" fill="none" viewBox="0 0 24 24">
+                              <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                              <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                            </svg>
+                            <span>Analyzing Article...</span>
+                          </>
+                        ) : (
+                          <>
+                            <span>Run Credibility Analysis</span>
+                            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M14 5l7 7m0 0l-7 7m7-7H3" />
+                            </svg>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </form>
+                </div>
+
+                {/* RESULT & EXPLAINABLE AI SECTION */}
+                {result && (
+                  <div ref={resultRef} className="space-y-8 animate-fade-in">
+                    
+                    {/* Primary Prediction Verdict Card */}
+                    <div className="bg-navy-900/80 border border-navy-800 rounded-2xl p-6 sm:p-8 shadow-2xl relative overflow-hidden">
+                      <div className="absolute top-0 right-0 w-96 h-96 bg-brand-500/5 rounded-full blur-3xl pointer-events-none"></div>
+
+                      <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6 pb-6 border-b border-navy-800/80">
+                        
+                        {/* Class Badge & Label */}
+                        <div className="flex items-center space-x-4">
+                          <div className={`w-16 h-16 rounded-2xl flex items-center justify-center shadow-lg border ${
+                            result.label === 'REAL' 
+                              ? 'bg-emerald-950/60 border-emerald-600/40 text-emerald-400' 
+                              : 'bg-rose-950/60 border-rose-600/40 text-rose-400'
+                          }`}>
+                            {result.label === 'REAL' ? (
+                              <svg className="w-9 h-9" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                              </svg>
+                            ) : (
+                              <svg className="w-9 h-9" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                              </svg>
+                            )}
+                          </div>
+                          <div>
+                            <span className="text-[11px] uppercase font-bold tracking-widest text-slate-400">Classification Verdict</span>
+                            <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white flex items-center gap-3">
+                              {result.predicted_class}
+                              <span className={`text-xs px-3 py-1 rounded-full uppercase font-bold border ${
+                                result.label === 'REAL' 
+                                  ? 'bg-emerald-950/80 border-emerald-500/40 text-emerald-300' 
+                                  : 'bg-rose-950/80 border-rose-500/40 text-rose-300'
+                              }`}>
+                                {result.confidence}% Model Confidence
+                              </span>
+                            </h2>
+                            <p className="text-xs text-slate-400 mt-1">
+                              Analysis timestamp: <span className="font-mono text-slate-300">{result.analysis_timestamp}</span>
+                            </p>
+                          </div>
+                        </div>
+
+                        {/* Credibility Score Meter */}
+                        <div className="bg-navy-950/70 border border-navy-800 p-4 rounded-xl text-center sm:text-right min-w-[180px]">
+                          <span className="text-xs uppercase font-semibold text-slate-400">Credibility Rating</span>
+                          <div className="text-3xl sm:text-4xl font-black text-white mt-0.5">
+                            {result.credibility_score}
+                            <span className="text-sm font-normal text-slate-400"> / 100</span>
+                          </div>
+                          <span className="text-[10px] text-slate-500 font-mono">
+                            {result.credibility_score >= 60 ? 'High Credibility' : (result.credibility_score >= 40 ? 'Borderline' : 'Low Credibility')}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Probability Distribution Bar */}
+                      <div className="py-6 space-y-2">
+                        <div className="flex justify-between text-xs font-semibold">
+                          <span className="text-emerald-400 flex items-center gap-1.5">
+                            <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
+                            Likely Real: {(result.real_probability * 100).toFixed(1)}%
+                          </span>
+                          <span className="text-rose-400 flex items-center gap-1.5">
+                            <span className="w-2 h-2 rounded-full bg-rose-400"></span>
+                            Likely Fake: {(result.fake_probability * 100).toFixed(1)}%
+                          </span>
+                        </div>
+                        <div className="h-3 w-full bg-navy-950 rounded-full overflow-hidden flex border border-navy-800">
+                          <div 
+                            className="bg-emerald-500 h-full transition-all duration-700 ease-out" 
+                            style={{ width: `${result.real_probability * 100}%` }}
+                            title={`Real Probability: ${(result.real_probability * 100).toFixed(1)}%`}
+                          ></div>
+                          <div 
+                            className="bg-rose-500 h-full transition-all duration-700 ease-out" 
+                            style={{ width: `${result.fake_probability * 100}%` }}
+                            title={`Fake Probability: ${(result.fake_probability * 100).toFixed(1)}%`}
+                          ></div>
+                        </div>
+                        <div className="flex justify-between text-[11px] text-slate-500 font-mono pt-1">
+                          <span>Decision Score (Logit z): {result.decision_score > 0 ? `+${result.decision_score}` : result.decision_score}</span>
+                          <span>Model Intercept b: {result.intercept}</span>
+                        </div>
+                      </div>
+
+                      {/* Summary Verdict Box (Distinguishing ML Style vs Live Evidence) */}
+                      <div className="p-4 bg-navy-950/60 rounded-xl border border-navy-800 text-sm text-slate-200 leading-relaxed space-y-3">
+                        <div className="font-semibold text-brand-300 flex items-center justify-between flex-wrap gap-2">
+                          <div className="flex items-center gap-2">
+                            <svg className="w-4 h-4 text-brand-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                            </svg>
+                            <span>Multi-Layer Analysis Summary:</span>
+                          </div>
+                          {investigationResult && (
+                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                              investigationResult.agrees_with_ml
+                                ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300'
+                                : 'bg-amber-950/60 border-amber-500/40 text-amber-300'
+                            }`}>
+                              {investigationResult.agrees_with_ml ? '✓ ML & Evidence Aligned' : '⚠️ ML & Evidence Diverge'}
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Layer 1: ML Model Text Classification */}
+                        <div className="text-xs text-slate-300 space-y-1">
+                          <div className="font-semibold text-slate-400 flex items-center gap-1.5">
+                            <span className="w-1.5 h-1.5 rounded-full bg-brand-400"></span>
+                            <span>Layer 1 — Machine Learning Statistical Classification:</span>
+                          </div>
+                          <p className="pl-3 border-l-2 border-brand-500/30 text-slate-300">
+                            The trained model evaluated lexical token patterns and assigned a <strong className="text-white">{result.confidence}%</strong> probability to <strong className={result.label === 'REAL' ? 'text-emerald-400' : 'text-rose-400'}>{result.predicted_class}</strong> (decision score <span className="font-mono text-slate-300">z={result.decision_score > 0 ? `+${result.decision_score}` : result.decision_score}</span>). This measures linguistic similarity to verified training articles, not factual truth.
+                          </p>
+                        </div>
+
+                        {/* Layer 2: Live Grounded Evidence Verification */}
+                        {investigationResult ? (
+                          <div className="text-xs text-slate-300 space-y-1 pt-1">
+                            <div className="font-semibold text-slate-400 flex items-center gap-1.5">
+                              <span className="w-1.5 h-1.5 rounded-full bg-rose-400"></span>
+                              <span>Layer 2 — Live Real-Time News Investigation:</span>
+                            </div>
+                            <p className="pl-3 border-l-2 border-rose-500/30 text-slate-300">
+                              External news streams returned verdict: <strong className="text-white font-mono">{investigationResult.verdict_icon} {investigationResult.verdict}</strong>. {investigationResult.short_explanation}
+                            </p>
+                            {!investigationResult.agrees_with_ml && (
+                              <p className="pl-3 text-amber-300 text-[11px] bg-amber-950/30 p-2 rounded-lg border border-amber-900/40 mt-1">
+                                <strong>⚠️ Divergence Insight:</strong> The ML model evaluated stylistic features (words like "{result.top_fake_contributors[0]?.feature || 'exclamation'}" or formal syntax), but live news investigation found factual evidence indicating {investigationResult.verdict}. Factual evidence takes precedence over statistical text style.
+                              </p>
+                            )}
+                          </div>
+                        ) : investigationLoading ? (
+                          <div className="text-xs text-slate-400 flex items-center space-x-2 pl-3">
+                            <svg className="animate-spin h-3.5 w-3.5 text-brand-400" fill="none" viewBox="0 0 24 24">
+                              <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                              <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                            </svg>
+                            <span className="italic">{investigationStage || 'Retrieving live news evidence & evaluating sources...'}</span>
+                          </div>
+                        ) : null}
+                      </div>
+
+                      {/* ======================================================== */}
+                      {/* ROTTEN TOMATOES / IMDB DETECTED PLATFORM BANNER */}
+                      {/* ======================================================== */}
+                      {result.detected_platform && (
+                        <div className="mt-5 p-4 rounded-xl bg-gradient-to-r from-navy-950 via-rose-950/20 to-navy-950 border border-rose-500/40 shadow-lg flex flex-col md:flex-row items-start md:items-center justify-between gap-4 animate-fade-in">
+                          <div className="flex items-start space-x-3.5">
+                            <div className="text-3xl sm:text-4xl">
+                              {result.detected_platform.tomatometer_score >= 80 ? '🍅' : (result.detected_platform.tomatometer_score >= 50 ? '🟡' : '🤢')}
+                            </div>
+                            <div className="space-y-1">
+                              <div className="flex items-center flex-wrap gap-2">
+                                <span className="text-[11px] uppercase font-bold tracking-wider text-rose-400">Aired / Published Platform Detected:</span>
+                                <span className="text-white font-bold text-base">{result.detected_platform.name}</span>
+                                <span className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
+                                  result.detected_platform.tomatometer_score >= 80 
+                                    ? 'bg-rose-500/20 text-rose-300 border-rose-500/40' 
+                                    : (result.detected_platform.tomatometer_score >= 50 ? 'bg-amber-500/20 text-amber-300 border-amber-500/40' : 'bg-red-500/20 text-red-300 border-red-500/40')
+                                }`}>
+                                  🍅 {result.detected_platform.tomatometer_score}% {result.detected_platform.tomatometer_status}
+                                </span>
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-300 border border-amber-500/30">
+                                  🍿 {result.detected_platform.audience_score}% Audience Trust
+                                </span>
+                              </div>
+                              <p className="text-xs text-slate-300">
+                                <strong className="text-slate-400">Aired / Distributed On:</strong> {result.detected_platform.aired_on}
+                              </p>
+                              <p className="text-[11px] text-slate-400 italic">
+                                "{result.detected_platform.critic_consensus}"
+                              </p>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedPlatform(result.detected_platform);
+                              setActiveTab('platforms');
+                            }}
+                            className="px-3.5 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-bold shadow-lg shadow-rose-600/30 transition whitespace-nowrap flex items-center space-x-1.5 self-end md:self-center"
+                          >
+                            <span>Explore Platform Ratings →</span>
+                          </button>
+                        </div>
+                      )}
+
+                      {/* Scraped Article Metadata (If URL) */}
+                      {result.domain && (
+                        <div className="mt-4 p-4 bg-navy-950/40 rounded-xl border border-navy-800 text-xs text-slate-300 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+                          <div>
+                            <span className="text-slate-500 font-medium block">Title:</span>
+                            <span className="font-semibold text-white truncate block">{result.article_title || 'N/A'}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-500 font-medium block">Domain / Host:</span>
+                            <span className="font-mono text-brand-300 truncate block">{result.domain}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-500 font-medium block">Author:</span>
+                            <span className="text-white truncate block">{result.article_author || 'Not Specified'}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-500 font-medium block">Publish Date:</span>
+                            <span className="text-white truncate block">{result.published_date || 'Unknown'}</span>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Mandatory Disclaimer Box */}
+                      <div className="mt-5 p-3.5 bg-amber-950/20 border border-amber-900/40 rounded-xl text-xs text-amber-200/90 flex items-start space-x-2.5">
+                        <svg className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 9v2m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                        </svg>
+                        <div className="leading-relaxed">
+                          <span className="font-semibold text-amber-300">Disclaimer: </span>
+                          {result.ai_disclaimer}
+                        </div>
+                      </div>
+
+                      {/* Quick Action Buttons */}
+                      <div className="mt-6 flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-navy-800">
+                        <div className="flex items-center flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (investigationRef.current) investigationRef.current.scrollIntoView({ behavior: 'smooth' });
+                            }}
+                            className="px-3.5 py-2 text-xs font-semibold bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/30 rounded-lg transition flex items-center space-x-1.5"
+                          >
+                            <span>📡 Jump to Live Evidence & Sources</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (xaiRef.current) xaiRef.current.scrollIntoView({ behavior: 'smooth' });
+                            }}
+                            className="px-3.5 py-2 text-xs font-semibold bg-brand-600/20 hover:bg-brand-600/30 text-brand-300 border border-brand-500/30 rounded-lg transition flex items-center space-x-1.5"
+                          >
+                            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7" />
+                            </svg>
+                            <span>Inspect Feature Importance (XAI)</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setPrintModalOpen(true)}
+                            className="px-3.5 py-2 text-xs font-semibold bg-navy-800 hover:bg-navy-700 text-slate-300 rounded-lg transition flex items-center space-x-1.5"
+                          >
+                            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
+                            </svg>
+                            <span>Export / Print Report</span>
+                          </button>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setResult(null);
+                            setInvestigationResult(null);
+                            setInvestigationError(null);
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                          }}
+                          className="px-3 py-1.5 text-xs text-slate-400 hover:text-white transition"
+                        >
+                          Analyze Another Article ↑
+                        </button>
+                      </div>
+
+                    </div>
+
+                    {/* ======================================================== */}
+                    {/* LIVE NEWS INVESTIGATION & GROUND-TRUTH EVIDENCE SOURCING */}
+                    {/* ======================================================== */}
+                    <div ref={investigationRef} className="space-y-6">
+
+                      {/* Loading & Progress State */}
+                      {investigationLoading && (
+                        <div className="bg-navy-900/90 border border-brand-500/30 rounded-2xl p-6 sm:p-8 shadow-2xl relative overflow-hidden animate-fade-in">
+                          <div className="absolute top-0 right-0 w-80 h-80 bg-brand-600/10 rounded-full blur-3xl pointer-events-none"></div>
+                          
+                          <div className="flex items-center space-x-3.5 mb-5">
+                            <div className="w-10 h-10 rounded-xl bg-brand-600/20 border border-brand-500/40 flex items-center justify-center">
+                              <svg className="animate-spin w-5 h-5 text-brand-400" fill="none" viewBox="0 0 24 24">
+                                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                              </svg>
+                            </div>
+                            <div>
+                              <h3 className="text-base font-bold text-white tracking-tight flex items-center gap-2">
+                                <span>Investigating Live Media & Independent Sources</span>
+                                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-brand-500/10 text-brand-400 border border-brand-500/20">Phase 2 Engine</span>
+                              </h3>
+                              <p className="text-xs text-slate-400">Querying real-time journalism streams to verify factual claims without hallucination</p>
+                            </div>
+                          </div>
+
+                          {/* Stage Progress Tracker */}
+                          <div className="p-4 bg-navy-950/70 border border-navy-800 rounded-xl space-y-3">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="font-semibold text-brand-300 flex items-center gap-2">
+                                <span className="w-2 h-2 rounded-full bg-brand-400 animate-ping"></span>
+                                {investigationStage || 'Connecting to live news indices...'}
+                              </span>
+                              <span className="font-mono text-slate-500 text-[11px]">Searching Google News RSS & DuckDuckGo</span>
+                            </div>
+                            <div className="h-1.5 w-full bg-navy-900 rounded-full overflow-hidden">
+                              <div className="h-full bg-gradient-to-r from-brand-600 via-indigo-500 to-rose-500 animate-pulse w-3/4 rounded-full"></div>
+                            </div>
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] text-slate-400 pt-1 font-mono">
+                              <span className="flex items-center gap-1 text-slate-300">✓ 1. Claim Parsing</span>
+                              <span className="flex items-center gap-1 text-brand-300 font-semibold">● 2. Wire Search</span>
+                              <span className="flex items-center gap-1 text-slate-500">○ 3. Cross-Checking</span>
+                              <span className="flex items-center gap-1 text-slate-500">○ 4. Verdict Synthesis</span>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Investigation Error Banner */}
+                      {investigationError && !investigationLoading && (
+                        <div className="p-4 bg-rose-950/30 border border-rose-800/40 rounded-2xl text-xs text-rose-300 flex items-center justify-between gap-4">
+                          <div className="flex items-center space-x-2.5">
+                            <svg className="w-5 h-5 flex-shrink-0 text-rose-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                            </svg>
+                            <span>Live evidence retrieval notice: {investigationError}. The ML linguistic pattern analysis remains fully active.</span>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Investigation Results Card */}
+                      {investigationResult && !investigationLoading && (
+                        <div className="bg-navy-900/80 border border-navy-800 rounded-2xl p-6 sm:p-8 shadow-2xl space-y-8 animate-fade-in">
+                          
+                          {/* Header Bar */}
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-navy-800">
+                            <div>
+                              <div className="flex items-center space-x-2">
+                                <span className="text-xl">📡</span>
+                                <h3 className="text-lg font-bold text-white tracking-tight">
+                                  Live News Investigation & Grounded Claim Verification
+                                </h3>
+                                <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded-full bg-emerald-950/70 border border-emerald-500/30 text-emerald-300">
+                                  Real-Time News Evidence
+                                </span>
+                              </div>
+                              <p className="text-xs text-slate-400 mt-1">
+                                Retrieved at <span className="font-mono text-slate-300">{investigationResult.retrieval_timestamp}</span> ({investigationResult.elapsed_seconds}s) across Google News RSS & DuckDuckGo streams.
+                              </p>
+                            </div>
+
+                            {/* Evidence Depth Badge */}
+                            <div className="flex items-center space-x-2 self-start sm:self-center">
+                              <div className="px-3 py-1 bg-navy-950 rounded-xl border border-navy-800 text-xs">
+                                <span className="text-slate-400">Evidence Depth: </span>
+                                <span className={`font-bold font-mono ${
+                                  investigationResult.confidence_level === 'HIGH' ? 'text-emerald-400' : (investigationResult.confidence_level === 'MEDIUM' ? 'text-amber-400' : 'text-slate-400')
+                                }`}>
+                                  {investigationResult.confidence_level}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* ======================================================== */}
+                          {/* SECTION A: CLAIM VERIFICATION */}
+                          {/* ======================================================== */}
+                          <div className="space-y-4">
+                            
+                            {/* Extracted Claim Box */}
+                            <div className="p-4 bg-navy-950/80 rounded-xl border border-navy-800 space-y-1.5">
+                              <div className="flex items-center justify-between text-[11px] font-semibold text-slate-400">
+                                <span className="uppercase tracking-wider flex items-center gap-1.5">
+                                  <svg className="w-3.5 h-3.5 text-brand-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M7 8h10M7 12h4m1 8l-4-4H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-3l-4 4z" />
+                                  </svg>
+                                  Extracted Central Claim:
+                                </span>
+                                {investigationResult.extracted_entities && investigationResult.extracted_entities.length > 0 && (
+                                  <span className="text-slate-500 font-mono hidden sm:inline">
+                                    Entities: {investigationResult.extracted_entities.join(', ')}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-white font-medium text-sm leading-relaxed italic">
+                                "{investigationResult.claim_text}"
+                              </p>
+                            </div>
+
+                            {/* Grounded Verdict Display */}
+                            <div className={`p-5 rounded-xl border flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 ${
+                              investigationResult.verdict_color === 'green' ? 'bg-emerald-950/40 border-emerald-500/40' :
+                              (investigationResult.verdict_color === 'red' ? 'bg-rose-950/40 border-rose-500/40' :
+                              (investigationResult.verdict_color === 'orange' ? 'bg-orange-950/40 border-orange-500/40' :
+                              (investigationResult.verdict_color === 'amber' ? 'bg-amber-950/40 border-amber-500/40' :
+                              (investigationResult.verdict_color === 'teal' ? 'bg-teal-950/40 border-teal-500/40' : 'bg-slate-900/60 border-slate-700'))))
+                            }`}>
+                              <div className="flex items-center space-x-3.5">
+                                <span className="text-3xl">{investigationResult.verdict_icon}</span>
+                                <div>
+                                  <div className="text-[11px] uppercase font-bold tracking-wider text-slate-400">Ground-Truth Fact Verdict</div>
+                                  <div className="text-xl sm:text-2xl font-black text-white tracking-tight flex items-center gap-2">
+                                    {investigationResult.verdict}
+                                  </div>
+                                  <p className="text-xs text-slate-300 mt-0.5 max-w-2xl leading-relaxed">
+                                    {investigationResult.short_explanation}
+                                  </p>
+                                </div>
+                              </div>
+
+                              {/* ML Correlation Status */}
+                              <div className="text-right self-end sm:self-center shrink-0">
+                                <span className={`text-[11px] font-bold px-3 py-1 rounded-full border ${
+                                  investigationResult.agrees_with_ml
+                                    ? 'bg-emerald-950 border-emerald-500/40 text-emerald-300'
+                                    : 'bg-amber-950 border-amber-500/40 text-amber-300'
+                                }`}>
+                                  {investigationResult.agrees_with_ml ? '✓ Aligned with ML' : '⚠️ ML Model Divergence'}
+                                </span>
+                              </div>
+                            </div>
+
+                            {/* Two-Column Facts vs Uncertainties */}
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
+                              
+                              {/* Established Facts */}
+                              <div className="p-4 bg-navy-950/60 border border-emerald-900/30 rounded-xl space-y-2.5">
+                                <div className="text-xs font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-2">
+                                  <svg className="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 13l4 4L19 7" />
+                                  </svg>
+                                  <span>Facts Established by Evidence</span>
+                                </div>
+                                {investigationResult.key_facts && investigationResult.key_facts.length > 0 ? (
+                                  <ul className="space-y-2 text-xs text-slate-300">
+                                    {investigationResult.key_facts.map((fact, idx) => (
+                                      <li key={idx} className="flex items-start space-x-2">
+                                        <span className="text-emerald-400 mt-0.5">•</span>
+                                        <span className="leading-relaxed">{fact}</span>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                ) : (
+                                  <p className="text-xs text-slate-500 italic">No definitive corroborating facts could be extracted from public news feeds.</p>
+                                )}
+                              </div>
+
+                              {/* Unresolved Questions & Uncertainties */}
+                              <div className="p-4 bg-navy-950/60 border border-amber-900/30 rounded-xl space-y-2.5">
+                                <div className="text-xs font-bold uppercase tracking-wider text-amber-400 flex items-center gap-2">
+                                  <svg className="w-4 h-4 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                                  </svg>
+                                  <span>Unresolved Questions & Epistemic Limits</span>
+                                </div>
+                                {investigationResult.unresolved_questions && investigationResult.unresolved_questions.length > 0 ? (
+                                  <ul className="space-y-2 text-xs text-slate-300">
+                                    {investigationResult.unresolved_questions.map((q, idx) => (
+                                      <li key={idx} className="flex items-start space-x-2">
+                                        <span className="text-amber-400 mt-0.5">•</span>
+                                        <span className="leading-relaxed">{q}</span>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                ) : (
+                                  <p className="text-xs text-slate-500 italic">Reporting across major wire services is consistent without major unresolved gaps.</p>
+                                )}
+                              </div>
+
+                            </div>
+
+                          </div>
+
+                          {/* ======================================================== */}
+                          {/* SECTION B: EVIDENCE & SOURCES */}
+                          {/* ======================================================== */}
+                          <div className="space-y-4 pt-2">
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-navy-800">
+                              <div>
+                                <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                                  <span className="w-2 h-2 rounded-full bg-brand-400"></span>
+                                  <span>Retrieved Evidence & Sourced Articles</span>
+                                </h4>
+                                <p className="text-xs text-slate-400">Live articles fetched directly from indexed news media; zero simulated articles</p>
+                              </div>
+
+                              {/* Source Counts Breakdown */}
+                              {investigationResult.source_stats && (
+                                <div className="flex items-center space-x-1.5 text-[11px] font-mono">
+                                  <span className="px-2 py-0.5 rounded bg-navy-950 border border-navy-800 text-slate-300">
+                                    Total: {investigationResult.source_stats.total}
+                                  </span>
+                                  {investigationResult.source_stats.supporting > 0 && (
+                                    <span className="px-2 py-0.5 rounded bg-emerald-950/80 border border-emerald-800/40 text-emerald-400">
+                                      {investigationResult.source_stats.supporting} Supports
+                                    </span>
+                                  )}
+                                  {investigationResult.source_stats.contradicting > 0 && (
+                                    <span className="px-2 py-0.5 rounded bg-rose-950/80 border border-rose-800/40 text-rose-400">
+                                      {investigationResult.source_stats.contradicting} Contradicts
+                                    </span>
+                                  )}
+                                  <span className="px-2 py-0.5 rounded bg-indigo-950/80 border border-indigo-800/40 text-indigo-400">
+                                    {investigationResult.source_stats.contextual} Context
+                                  </span>
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Source Cards Grid */}
+                            {investigationResult.sources && investigationResult.sources.length > 0 ? (
+                              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                {investigationResult.sources.map((src, i) => (
+                                  <div 
+                                    key={i} 
+                                    className={`p-4 rounded-xl border flex flex-col justify-between space-y-3 transition hover:border-slate-600 ${
+                                      src.relationship === 'SUPPORTS' ? 'bg-emerald-950/20 border-emerald-900/40' :
+                                      (src.relationship === 'CONTRADICTS' ? 'bg-rose-950/20 border-rose-900/40' :
+                                      (src.relationship === 'CONTEXT' ? 'bg-navy-950/80 border-navy-800' : 'bg-navy-950/60 border-navy-800/60'))
+                                    }`}
+                                  >
+                                    <div className="space-y-2">
+                                      {/* Publisher & Relationship Tag */}
+                                      <div className="flex items-center justify-between flex-wrap gap-2">
+                                        <div className="flex items-center space-x-1.5">
+                                          <span className="font-bold text-white text-xs">{src.publisher}</span>
+                                          {src.is_credible && (
+                                            <span className="text-[10px] px-1.5 py-0.2 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 font-medium">
+                                              Verified Wire/Outlet
+                                            </span>
+                                          )}
+                                        </div>
+
+                                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider border ${
+                                          src.relationship === 'SUPPORTS' ? 'bg-emerald-950 text-emerald-300 border-emerald-500/40' :
+                                          (src.relationship === 'CONTRADICTS' ? 'bg-rose-950 text-rose-300 border-rose-500/40' :
+                                          (src.relationship === 'CONTEXT' ? 'bg-indigo-950 text-indigo-300 border-indigo-500/40' : 'bg-slate-900 text-slate-400 border-slate-700'))
+                                        }`}>
+                                          {src.relationship}
+                                        </span>
+                                      </div>
+
+                                      {/* Article Title with Link */}
+                                      <a
+                                        href={src.url}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="text-xs font-semibold text-brand-300 hover:text-brand-200 line-clamp-2 block hover:underline"
+                                      >
+                                        {src.title} ↗
+                                      </a>
+
+                                      {/* Snippet Quote */}
+                                      {src.snippet && (
+                                        <p className="text-[11px] text-slate-400 italic line-clamp-3 bg-navy-900/60 p-2.5 rounded-lg border border-navy-800/60">
+                                          "{src.snippet}"
+                                        </p>
+                                      )}
+                                    </div>
+
+                                    {/* Footer: Date & Relevance Rationale */}
+                                    <div className="pt-2 border-t border-navy-800/60 flex items-center justify-between text-[10px] text-slate-500 font-mono">
+                                      <span>{src.published_date || 'Date not indexed'}</span>
+                                      <span className="text-slate-400 truncate max-w-[200px]" title={src.relevance_explanation}>
+                                        {src.relevance_explanation || 'Indexed news result'}
+                                      </span>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            ) : (
+                              <div className="p-6 bg-navy-950/60 rounded-xl border border-navy-800 text-center text-xs text-slate-500">
+                                Zero external articles returned from public search queries. Try phrasing the claim with specific named entities or dates.
+                              </div>
+                            )}
+                          </div>
+
+                          {/* ======================================================== */}
+                          {/* SECTION C: AI REASONING & SYNTHESIS */}
+                          {/* ======================================================== */}
+                          <div className="space-y-3 pt-2">
+                            <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                              <span className="w-2 h-2 rounded-full bg-indigo-400"></span>
+                              <span>Evidence Synthesis & Explainable AI Reasoning Chain</span>
+                            </h4>
+
+                            <div className="p-5 bg-navy-950/80 rounded-xl border border-navy-800 space-y-3 text-xs text-slate-300 leading-relaxed">
+                              <p className="whitespace-pre-line leading-relaxed">
+                                {investigationResult.reasoning}
+                              </p>
+
+                              {/* Wikipedia Context Pill (If any) */}
+                              {investigationResult.wiki_context && (
+                                <div className="mt-3 p-3 bg-navy-900/70 border border-brand-500/20 rounded-lg space-y-1">
+                                  <span className="text-[10px] uppercase font-bold text-brand-300 flex items-center gap-1.5">
+                                    <span>📚</span> Entity Context (Wikipedia REST API):
+                                  </span>
+                                  <p className="text-[11px] text-slate-400 italic">
+                                    "{investigationResult.wiki_context}"
+                                  </p>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                        </div>
+                      )}
+
+                    </div>
+
+                    {/* EXPLAINABLE AI (XAI) BREAKDOWN CARD */}
+                    <div ref={xaiRef} className="bg-navy-900/80 border border-navy-800 rounded-2xl p-6 sm:p-8 shadow-2xl space-y-6">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-navy-800">
+                        <div>
+                          <h3 className="text-lg font-bold text-white flex items-center gap-2">
+                            <span className="w-2.5 h-2.5 rounded-full bg-brand-400"></span>
+                            Explainable AI (XAI) Feature Contribution Analysis
+                          </h3>
+                          <p className="text-xs text-slate-400 mt-0.5">
+                            Additive Linear Attribution: <code className="text-brand-300 font-mono">contribution_j = tfidf_j × weight_j</code>
+                          </p>
+                        </div>
+                        <div className="flex items-center space-x-2 text-[11px] font-mono">
+                          <span className="px-2 py-0.5 rounded bg-emerald-950/60 text-emerald-400 border border-emerald-800/40">- Negative weight: REAL</span>
+                          <span className="px-2 py-0.5 rounded bg-rose-950/60 text-rose-400 border border-rose-800/40">+ Positive weight: FAKE</span>
+                        </div>
+                      </div>
+
+                      {/* XAI Mathematical Attribution & Epistemic Limit Notice */}
+                      <div className="p-4 bg-navy-950/70 border border-brand-500/20 rounded-xl space-y-2 text-xs text-slate-300">
+                        <div className="font-semibold text-brand-300 flex items-center justify-between flex-wrap gap-2">
+                          <span>📐 Linear Model Decomposition: z = b + ∑(w_j · tfidf_j)</span>
+                          <span className="font-mono text-slate-400">Baseline Intercept b = {result.intercept}</span>
+                        </div>
+                        <p className="text-slate-400 leading-relaxed text-[11px]">
+                          Each vocabulary feature's contribution equals its TF-IDF frequency multiplied by its logistic regression coefficient. Terms with positive coefficients (+w) push the decision score <span className="font-mono text-white">z</span> towards FAKE; terms with negative coefficients (-w) push towards REAL.
+                        </p>
+                        <div className="p-2.5 bg-amber-950/20 border border-amber-900/30 rounded-lg text-amber-200/90 text-[11px] leading-relaxed flex items-start space-x-2">
+                          <span className="text-amber-400 mt-0.5">⚠️</span>
+                          <span><strong>Epistemic Limitation:</strong> These feature attributions explain the classifier's internal statistical behavior on lexical style patterns. They do <em>not</em> constitute factual proof about real-world events. Tokens reflect word correlation, not factual veracity. Always consult the Live News Investigation for claim verification.</span>
+                        </div>
+                      </div>
+
+                      {/* Side-by-side Top Supporting vs Top Opposing terms */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                        
+                        {/* Fake Supporting Terms (Positive weights) */}
+                        <div className="bg-navy-950/70 border border-rose-900/30 rounded-xl p-5 space-y-4">
+                          <div className="flex items-center justify-between">
+                            <h4 className="text-xs font-bold uppercase tracking-wider text-rose-400 flex items-center gap-2">
+                              <span className="w-2 h-2 rounded-full bg-rose-500"></span>
+                              Top Signals Supporting DECEPTIVE (Fake)
+                            </h4>
+                            <span className="text-[10px] text-slate-400 font-mono">Increases fake probability</span>
+                          </div>
+
+                          {result.top_fake_contributors && result.top_fake_contributors.length > 0 ? (
+                            <div className="space-y-3">
+                              {result.top_fake_contributors.slice(0, 7).map((item, idx) => (
+                                <div key={idx} className="space-y-1">
+                                  <div className="flex justify-between text-xs">
+                                    <span className="font-mono font-medium text-slate-200">"{item.feature}"</span>
+                                    <span className="font-mono text-rose-400 font-bold">+{item.contribution}</span>
+                                  </div>
+                                  <div className="h-1.5 w-full bg-navy-900 rounded-full overflow-hidden">
+                                    <div 
+                                      className="bg-rose-500 h-full rounded-full" 
+                                      style={{ width: `${Math.min(100, (item.contribution / 1.5) * 100)}%` }}
+                                    ></div>
+                                  </div>
+                                  <div className="flex justify-between text-[10px] text-slate-500 font-mono">
+                                    <span>TF-IDF: {item.tfidf_value}</span>
+                                    <span>Coeff w: {item.coefficient}</span>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <div className="text-xs text-slate-500 italic py-4 text-center">
+                              No strong deceptive signals detected in submitted text.
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Real Supporting Terms (Negative weights) */}
+                        <div className="bg-navy-950/70 border border-emerald-900/30 rounded-xl p-5 space-y-4">
+                          <div className="flex items-center justify-between">
+                            <h4 className="text-xs font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-2">
+                              <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
+                              Top Signals Supporting CREDIBLE (Real)
+                            </h4>
+                            <span className="text-[10px] text-slate-400 font-mono">Decreases fake probability</span>
+                          </div>
+
+                          {result.top_real_contributors && result.top_real_contributors.length > 0 ? (
+                            <div className="space-y-3">
+                              {result.top_real_contributors.slice(0, 7).map((item, idx) => (
+                                <div key={idx} className="space-y-1">
+                                  <div className="flex justify-between text-xs">
+                                    <span className="font-mono font-medium text-slate-200">"{item.feature}"</span>
+                                    <span className="font-mono text-emerald-400 font-bold">{item.contribution}</span>
+                                  </div>
+                                  <div className="h-1.5 w-full bg-navy-900 rounded-full overflow-hidden">
+                                    <div 
+                                      className="bg-emerald-500 h-full rounded-full" 
+                                      style={{ width: `${Math.min(100, (Math.abs(item.contribution) / 1.5) * 100)}%` }}
+                                    ></div>
+                                  </div>
+                                  <div className="flex justify-between text-[10px] text-slate-500 font-mono">
+                                    <span>TF-IDF: {item.tfidf_value}</span>
+                                    <span>Coeff w: {item.coefficient}</span>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <div className="text-xs text-slate-500 italic py-4 text-center">
+                              No strong credible signals detected in submitted text.
+                            </div>
+                          )}
+                        </div>
+
+                      </div>
+
+                      {/* Token-Level Highlighted Badges */}
+                      <div className="pt-4 border-t border-navy-800 space-y-3">
+                        <div className="flex items-center justify-between">
+                          <h4 className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                            Submitted Article Vocabulary Attribution Badges
+                          </h4>
+                          <span className="text-[11px] text-slate-400 font-mono">
+                            {result.total_active_features} Active Features Matched
+                          </span>
+                        </div>
+
+                        <div className="p-4 bg-navy-950/80 rounded-xl border border-navy-800 flex flex-wrap gap-2 text-xs leading-relaxed max-h-56 overflow-y-auto">
+                          {result.xai_highlights && result.xai_highlights.length > 0 ? (
+                            result.xai_highlights.map((tok, i) => {
+                              if (tok.sentiment === 'deceptive') {
+                                return (
+                                  <span key={i} className="px-2 py-1 rounded bg-rose-950/60 text-rose-300 border border-rose-800/40 font-mono text-[11px]" title={`Supports Fake (w=${tok.weight})`}>
+                                    {tok.word} <span className="text-[9px] text-rose-400">+{tok.weight}</span>
+                                  </span>
+                                );
+                              } else if (tok.sentiment === 'credible') {
+                                return (
+                                  <span key={i} className="px-2 py-1 rounded bg-emerald-950/60 text-emerald-300 border border-emerald-800/40 font-mono text-[11px]" title={`Supports Real (w=${tok.weight})`}>
+                                    {tok.word} <span className="text-[9px] text-emerald-400">{tok.weight}</span>
+                                  </span>
+                                );
+                              } else {
+                                return (
+                                  <span key={i} className="px-1.5 py-1 text-slate-400 text-[11px]">
+                                    {tok.word}
+                                  </span>
+                                );
+                              }
+                            })
+                          ) : (
+                            <span className="text-slate-500 italic">No significant tokens matched model vocabulary.</span>
+                          )}
+                        </div>
+                      </div>
+
+                    </div>
+
+                  </div>
+                )}
+
+              </div>
+            )}
+
+            {/* ========================================================= */}
+            {/* TAB 2: PLATFORM RATINGS & RELIABILITY HUB (Rotten Tomatoes / IMDb Style) */}
+            {/* ========================================================= */}
+            {activeTab === 'platforms' && (
+              <div className="space-y-8 animate-fade-in">
+                
+                {/* Hero Banner with Rotten Tomatoes & IMDb Visual Identity */}
+                <div className="bg-gradient-to-r from-navy-900 via-rose-950/30 to-navy-900 border border-rose-900/30 rounded-3xl p-6 sm:p-8 shadow-2xl relative overflow-hidden">
+                  <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
+                    <div className="space-y-2 max-w-2xl">
+                      <div className="inline-flex items-center space-x-2 px-3 py-1 bg-rose-500/10 border border-rose-500/20 rounded-full text-rose-400 text-xs font-semibold">
+                        <span>🍅 Media & Broadcaster Credibility Index for News</span>
+                      </div>
+                      <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
+                        Where News Is Aired & Broadcast Reliability Ratings
+                      </h2>
+                      <p className="text-sm text-slate-300 leading-relaxed">
+                        Understand which platforms and broadcasters are reliable before trusting viral headlines. Audited with IFCN fact-checking accuracy scores, broadcast transparency, and community audience reviews.
+                      </p>
+                    </div>
+
+                    {/* Stats Highlights */}
+                    <div className="flex items-center gap-3 sm:gap-4 flex-wrap">
+                      <div className="p-3.5 bg-navy-950/80 border border-navy-800 rounded-2xl text-center min-w-[110px]">
+                        <span className="text-2xl font-black text-rose-400 font-mono">16+</span>
+                        <span className="text-[10px] uppercase font-bold text-slate-400 block mt-0.5">Tracked Outlets</span>
+                      </div>
+                      <div className="p-3.5 bg-navy-950/80 border border-navy-800 rounded-2xl text-center min-w-[110px]">
+                        <span className="text-2xl font-black text-emerald-400 font-mono">🍅 98%</span>
+                        <span className="text-[10px] uppercase font-bold text-slate-400 block mt-0.5">Top Wire Score</span>
+                      </div>
+                      <div className="p-3.5 bg-navy-950/80 border border-navy-800 rounded-2xl text-center min-w-[110px]">
+                        <span className="text-2xl font-black text-amber-400 font-mono">🍿 95%</span>
+                        <span className="text-[10px] uppercase font-bold text-slate-400 block mt-0.5">Reader Trust</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Rating Key / Legend Bar */}
+                  <div className="mt-6 pt-5 border-t border-navy-800 flex flex-wrap items-center gap-3 sm:gap-6 text-xs text-slate-400">
+                    <span className="font-bold text-slate-300">Scoring Legend:</span>
+                    <span className="flex items-center gap-1.5 text-rose-300">
+                      <span>🍅</span> <strong>Certified Credible (80% - 100%)</strong>
+                    </span>
+                    <span className="flex items-center gap-1.5 text-amber-300">
+                      <span>🟡</span> <strong>Mixed Reliability (50% - 79%)</strong>
+                    </span>
+                    <span className="flex items-center gap-1.5 text-red-400">
+                      <span>🤢</span> <strong>Rotten / Questionable (&lt; 50%)</strong>
+                    </span>
+                    <span className="flex items-center gap-1.5 text-purple-300">
+                      <span>🎭</span> <strong>Certified Satire (Parody)</strong>
+                    </span>
+                    <span className="flex items-center gap-1.5 text-amber-200 ml-auto">
+                      <span>🍿</span> <strong>Audience Popcorn Meter (Community Stars)</strong>
+                    </span>
+                  </div>
+                </div>
+
+                {/* Search, Category & Sorting Filters */}
+                <div className="bg-navy-900/80 border border-navy-800 rounded-2xl p-5 shadow-xl space-y-4">
+                  <div className="flex flex-col md:flex-row gap-4 justify-between items-center">
+                    
+                    {/* Live Search Input */}
+                    <div className="w-full md:w-80 relative">
+                      <input
+                        type="text"
+                        value={platformSearch}
+                        onChange={(e) => setPlatformSearch(e.target.value)}
+                        placeholder="Search BBC, Reuters, WhatsApp, CNN, Fox..."
+                        className="w-full bg-navy-950 border border-navy-800 rounded-xl pl-9 pr-4 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-rose-500/80"
+                      />
+                      <svg className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+                      </svg>
+                    </div>
+
+                    {/* Category Filter Buttons */}
+                    <div className="flex items-center flex-wrap gap-1.5 bg-navy-950 p-1 rounded-xl border border-navy-800 text-xs">
+                      {[
+                        { id: 'ALL', label: 'All Platforms' },
+                        { id: 'Broadcasters & TV', label: '📺 Broadcasters & TV' },
+                        { id: 'Wire & Print', label: '📰 Wire & Print' },
+                        { id: 'Social Media & Messaging', label: '💬 Social Media' },
+                        { id: 'Satire & Parody', label: '🎭 Satire' },
+                        { id: 'Conspiracy & Clickbait', label: '⚠️ Conspiracy' }
+                      ].map(cat => (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          onClick={() => setPlatformCategory(cat.id)}
+                          className={`px-3 py-1.5 rounded-lg font-medium transition ${
+                            platformCategory === cat.id 
+                              ? 'bg-rose-600 text-white shadow' 
+                              : 'text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          {cat.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Sort Dropdown */}
+                    <div className="flex items-center space-x-2 text-xs text-slate-400 self-end md:self-auto">
+                      <span>Sort by:</span>
+                      <select
+                        value={platformSort}
+                        onChange={(e) => setPlatformSort(e.target.value)}
+                        className="bg-navy-950 border border-navy-800 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:ring-1 focus:ring-rose-500"
+                      >
+                        <option value="tomatometer">🍅 Highest Tomatometer</option>
+                        <option value="audience">🍿 Highest Audience Trust</option>
+                        <option value="reviews">⭐ Most Reviewed</option>
+                      </select>
+                    </div>
+
+                  </div>
+                </div>
+
+                {/* Platforms Cards Grid */}
+                {filteredPlatforms.length > 0 ? (
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                    {filteredPlatforms.map((p) => {
+                      const isHigh = p.tomatometer_score >= 80;
+                      const isMid = p.tomatometer_score >= 50 && p.tomatometer_score < 80;
+                      const isLow = p.tomatometer_score < 50;
+                      const isSatire = p.category === 'Satire & Parody';
+
+                      return (
+                        <div
+                          key={p.id}
+                          className="bg-navy-900/80 border border-navy-800 hover:border-rose-500/40 rounded-2xl p-6 shadow-xl transition-all duration-200 flex flex-col justify-between space-y-4 hover:shadow-2xl hover:shadow-rose-950/20 group relative overflow-hidden"
+                        >
+                          {/* Top Badges: Tomatometer & Audience Popcorn */}
+                          <div className="flex items-center justify-between pb-3 border-b border-navy-800/80">
+                            
+                            {/* Tomatometer Score Badge */}
+                            <div className="flex items-center space-x-2">
+                              <span className="text-2xl">
+                                {isSatire ? '🎭' : (isHigh ? '🍅' : (isMid ? '🟡' : '🤢'))}
+                              </span>
+                              <div>
+                                <div className="text-xl font-black text-white font-mono leading-none">
+                                  {p.tomatometer_score}%
+                                </div>
+                                <span className={`text-[10px] font-bold uppercase tracking-wider ${
+                                  isSatire ? 'text-purple-400' : (isHigh ? 'text-rose-400' : (isMid ? 'text-amber-400' : 'text-red-400'))
+                                }`}>
+                                  {p.tomatometer_status}
+                                </span>
+                              </div>
+                            </div>
+
+                            {/* Audience Popcorn Meter */}
+                            <div className="flex items-center space-x-2 text-right">
+                              <div>
+                                <div className="text-xl font-black text-amber-300 font-mono leading-none">
+                                  {p.audience_score}%
+                                </div>
+                                <span className="text-[10px] text-slate-400 block">
+                                  {p.total_reviews.toLocaleString()} reviews
+                                </span>
+                              </div>
+                              <span className="text-2xl">🍿</span>
+                            </div>
+
+                          </div>
+
+                          {/* Platform Title & Category */}
+                          <div>
+                            <div className="flex items-center justify-between gap-2">
+                              <h3 className="text-lg font-bold text-white tracking-tight group-hover:text-rose-300 transition">
+                                {p.name}
+                              </h3>
+                              <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-navy-950 text-slate-400 border border-navy-800">
+                                {p.category}
+                              </span>
+                            </div>
+                            <p className="text-xs text-slate-400 mt-1 line-clamp-2">
+                              {p.tagline}
+                            </p>
+                          </div>
+
+                          {/* Where It Is Aired / Broadcast Box */}
+                          <div className="p-3 bg-navy-950/90 rounded-xl border border-navy-800/90 space-y-1 text-xs">
+                            <span className="text-[10px] uppercase font-bold tracking-wider text-slate-400 flex items-center gap-1">
+                              <span>📡</span> Aired / Distributed On:
+                            </span>
+                            <p className="text-slate-300 font-sans text-xs leading-relaxed">
+                              {p.aired_on}
+                            </p>
+                          </div>
+
+                          {/* Factual Reporting & Political Bias Tags */}
+                          <div className="flex items-center justify-between text-[11px] pt-1">
+                            <span className={`px-2 py-0.5 rounded-full font-bold uppercase border ${
+                              p.factual_rating === 'VERY HIGH' 
+                                ? 'bg-emerald-950/80 text-emerald-300 border-emerald-500/30'
+                                : (p.factual_rating === 'HIGH' || p.factual_rating === 'MOSTLY FACTUAL'
+                                  ? 'bg-indigo-950/80 text-indigo-300 border-indigo-500/30'
+                                  : (p.factual_rating === 'MIXED'
+                                    ? 'bg-amber-950/80 text-amber-300 border-amber-500/30'
+                                    : 'bg-rose-950/80 text-rose-300 border-rose-500/30'))
+                            }`}>
+                              {p.factual_rating}
+                            </span>
+
+                            <span className="text-slate-400 font-mono text-[10px]">
+                              {p.bias_rating}
+                            </span>
+                          </div>
+
+                          {/* Critics Consensus Quote */}
+                          <div className="p-2.5 bg-navy-950/40 rounded-lg border border-navy-800/60 text-[11px] text-slate-300 italic">
+                            "{p.critic_consensus}"
+                          </div>
+
+                          {/* Card Action Buttons */}
+                          <div className="flex items-center justify-between gap-2 pt-2 border-t border-navy-800/80">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedPlatform(p);
+                                setDetailsModalOpen(true);
+                              }}
+                              className="px-3 py-1.5 text-xs text-slate-300 hover:text-white bg-navy-800/80 hover:bg-navy-700 rounded-lg transition"
+                            >
+                              Audit Details & Record
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedPlatform(p);
+                                setUserStars(5);
+                                setRateModalOpen(true);
+                              }}
+                              className="px-3 py-1.5 text-xs font-bold text-amber-300 bg-amber-950/40 hover:bg-amber-900/50 border border-amber-800/40 rounded-lg transition flex items-center space-x-1"
+                            >
+                              <span>⭐</span>
+                              <span>Rate Platform</span>
+                            </button>
+                          </div>
+
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="p-12 text-center text-slate-400 bg-navy-900/60 rounded-2xl border border-navy-800">
+                    No news platforms matched your search criteria.
+                  </div>
+                )}
+
+                {/* Academic Machine Learning Metrics Drawer Banner */}
+                <div className="p-6 bg-navy-900/60 border border-navy-800 rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                      <span>🔬</span> Academic Faculty Evaluation & Confusion Matrix
+                    </h4>
+                    <p className="text-xs text-slate-400">
+                      The Machine Learning model evaluation metrics (80:20 split, 95.56% accuracy, F1-scores, and confusion matrix) are preserved for technical project defense.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAcademicMetricsModalOpen(true)}
+                    className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold shadow transition whitespace-nowrap"
+                  >
+                    View Model Metrics & Confusion Matrix →
+                  </button>
+                </div>
+
+              </div>
+            )}
+
+            {/* ========================================================= */}
+            {/* TAB 3: ANALYSIS HISTORY & AUDIT LOG */}
+            {/* ========================================================= */}
+            {activeTab === 'history' && (
+              <div className="space-y-6 animate-fade-in">
+                
+                {/* History Header & Controls */}
+                <div className="bg-navy-900/80 border border-navy-800 rounded-2xl p-6 shadow-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                  <div>
+                    <h2 className="text-xl sm:text-2xl font-bold text-white tracking-tight flex items-center gap-2">
+                      <svg className="w-6 h-6 text-brand-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                      </svg>
+                      Analysis History & Saved Reports
+                    </h2>
+                    <p className="text-xs text-slate-400 mt-1">
+                      Stored locally in your browser session ({history.length} saved records).
+                    </p>
+                  </div>
+
+                  {history.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={clearAllHistory}
+                      className="px-3.5 py-2 text-xs font-semibold text-rose-400 bg-rose-950/40 border border-rose-800/40 hover:bg-rose-900/40 rounded-xl transition"
+                    >
+                      Clear All History
+                    </button>
+                  )}
+                </div>
+
+                {/* Search & Filter Bar */}
+                <div className="flex flex-col sm:flex-row gap-3">
+                  <div className="flex-1 relative">
+                    <input
+                      type="text"
+                      value={historySearch}
+                      onChange={(e) => setHistorySearch(e.target.value)}
+                      placeholder="Search saved analysis history by title, content, or domain..."
+                      className="w-full bg-navy-900/90 border border-navy-800 rounded-xl px-4 py-2.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-brand-500/80"
+                    />
+                  </div>
+
+                  <div className="flex items-center space-x-1.5 bg-navy-900 p-1 rounded-xl border border-navy-800 text-xs">
+                    {['ALL', 'REAL', 'FAKE'].map(filter => (
+                      <button
+                        key={filter}
+                        type="button"
+                        onClick={() => setHistoryFilter(filter)}
+                        className={`px-3 py-1.5 rounded-lg font-medium transition ${
+                          historyFilter === filter 
+                            ? 'bg-brand-600 text-white shadow' 
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {filter}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* History List */}
+                {filteredHistory.length > 0 ? (
+                  <div className="space-y-3">
+                    {filteredHistory.map((item) => (
+                      <div
+                        key={item.id}
+                        className="bg-navy-900/80 border border-navy-800 rounded-xl p-4 sm:p-5 shadow transition hover:border-navy-700 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4"
+                      >
+                        <div className="space-y-1.5 max-w-3xl">
+                          <div className="flex items-center space-x-2.5 flex-wrap">
+                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase border ${
+                              item.label === 'REAL' 
+                                ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300' 
+                                : 'bg-rose-950/60 border-rose-500/40 text-rose-300'
+                            }`}>
+                              {item.predicted_class}
+                            </span>
+                            <span className="text-xs font-mono text-slate-400">
+                              {item.confidence}% Confidence
+                            </span>
+                            <span className="text-slate-500">•</span>
+                            <span className="text-xs font-mono text-slate-400">
+                              Credibility: {item.credibility_score}/100
+                            </span>
+                            {item.detected_platform && (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-rose-500/10 text-rose-300 border border-rose-500/20">
+                                🍅 {item.detected_platform.name}
+                              </span>
+                            )}
+                          </div>
+
+                          <p className="text-sm font-medium text-slate-200 line-clamp-2">
+                            {item.title_snippet}
+                          </p>
+
+                          <div className="flex items-center space-x-3 text-[11px] text-slate-500 font-mono">
+                            <span>{new Date(item.timestamp).toLocaleString()}</span>
+                            <span>•</span>
+                            <span>{item.word_count} words</span>
+                            {item.domain && (
+                              <>
+                                <span>•</span>
+                                <span className="text-brand-300">{item.domain}</span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center space-x-2 self-end sm:self-center">
+                          <button
+                            type="button"
+                            onClick={() => reloadFromHistory(item)}
+                            className="px-3 py-1.5 text-xs font-semibold bg-brand-600/20 hover:bg-brand-600/30 text-brand-300 border border-brand-500/30 rounded-lg transition"
+                          >
+                            Inspect
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteHistoryItem(item.id)}
+                            className="p-1.5 text-slate-500 hover:text-rose-400 transition"
+                            title="Delete this record"
+                          >
+                            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                            </svg>
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="p-12 text-center text-slate-500 bg-navy-900/50 rounded-2xl border border-navy-800">
+                    No analysis records found in history.
+                  </div>
+                )}
+
+              </div>
+            )}
+
+          </main>
+
+          {/* ========================================================= */}
+          {/* MODAL 1: COMMUNITY 5-STAR RATING MODAL (IMDb / Rotten Tomatoes) */}
+          {/* ========================================================= */}
+          {rateModalOpen && selectedPlatform && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in no-print">
+              <div className="bg-navy-900 border border-navy-800 rounded-3xl max-w-md w-full p-6 sm:p-8 shadow-2xl relative">
+                
+                <button
+                  type="button"
+                  onClick={() => setRateModalOpen(false)}
+                  className="absolute top-5 right-5 text-slate-400 hover:text-white"
+                >
+                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" />
+                  </svg>
+                </button>
+
+                <div className="space-y-4">
+                  <div className="flex items-center space-x-3">
+                    <span className="text-3xl">🍅</span>
+                    <div>
+                      <h3 className="text-lg font-bold text-white">Rate {selectedPlatform.name}</h3>
+                      <p className="text-xs text-slate-400">{selectedPlatform.tagline}</p>
+                    </div>
+                  </div>
+
+                  <p className="text-xs text-slate-300">
+                    Give this news platform an audience rating based on your experience with its factual accuracy, sensationalism, and credibility.
+                  </p>
+
+                  {/* Interactive 5-Star Selector */}
+                  <div className="p-4 bg-navy-950 rounded-2xl border border-navy-800 text-center space-y-2">
+                    <div className="flex justify-center items-center space-x-2 text-3xl">
+                      {[1, 2, 3, 4, 5].map((star) => (
+                        <button
+                          key={star}
+                          type="button"
+                          onMouseEnter={() => setUserHoverStars(star)}
+                          onMouseLeave={() => setUserHoverStars(0)}
+                          onClick={() => setUserStars(star)}
+                          className="transition-transform hover:scale-125 focus:outline-none"
+                        >
+                          {(userHoverStars || userStars) >= star ? '⭐' : '☆'}
+                        </button>
+                      ))}
+                    </div>
+                    <span className="text-xs font-bold text-amber-300 block">
+                      {userStars === 5 ? '5 Stars — Extremely Accurate & Trustworthy' :
+                       userStars === 4 ? '4 Stars — Mostly Factual & Reliable' :
+                       userStars === 3 ? '3 Stars — Mixed / Some Sensationalism' :
+                       userStars === 2 ? '2 Stars — Questionable / Strong Bias' :
+                       '1 Star — Highly Unreliable / Misleading'}
+                    </span>
+                  </div>
+
+                  {/* Optional Review Comment */}
+                  <div>
+                    <label className="text-xs font-semibold text-slate-300 block mb-1.5">
+                      Review / Commentary (Optional):
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={userReviewText}
+                      onChange={(e) => setUserReviewText(e.target.value)}
+                      placeholder="Share why you consider this broadcaster reliable or biased..."
+                      className="w-full bg-navy-950 border border-navy-800 rounded-xl p-3 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-rose-500"
+                    />
+                  </div>
+
+                  {ratingSuccessMsg && (
+                    <div className="p-3 bg-emerald-950/60 border border-emerald-800 text-emerald-300 rounded-xl text-xs text-center font-medium">
+                      {ratingSuccessMsg}
+                    </div>
+                  )}
+
+                  <div className="flex justify-end space-x-3 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setRateModalOpen(false)}
+                      className="px-4 py-2 text-xs font-semibold text-slate-400 hover:text-white"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={ratingSubmitting}
+                      onClick={handleSubmitPlatformRating}
+                      className="px-5 py-2 text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white rounded-xl shadow-lg shadow-rose-600/30 transition"
+                    >
+                      {ratingSubmitting ? 'Submitting...' : 'Submit Audience Rating'}
+                    </button>
+                  </div>
+                </div>
+
+              </div>
+            </div>
+          )}
+
+          {/* ========================================================= */}
+          {/* MODAL 2: DETAILED PLATFORM AUDIT PROFILE */}
+          {/* ========================================================= */}
+          {detailsModalOpen && selectedPlatform && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in no-print">
+              <div className="bg-navy-900 border border-navy-800 rounded-3xl max-w-2xl w-full p-6 sm:p-8 shadow-2xl relative max-h-[90vh] overflow-y-auto space-y-6">
+                
+                <button
+                  type="button"
+                  onClick={() => setDetailsModalOpen(false)}
+                  className="absolute top-5 right-5 text-slate-400 hover:text-white"
+                >
+                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" />
+                  </svg>
+                </button>
+
+                <div className="flex items-center justify-between pb-4 border-b border-navy-800">
+                  <div className="flex items-center space-x-3.5">
+                    <span className="text-4xl">🍅</span>
+                    <div>
+                      <h3 className="text-2xl font-bold text-white">{selectedPlatform.name}</h3>
+                      <p className="text-xs text-slate-400">{selectedPlatform.tagline}</p>
+                    </div>
+                  </div>
+
+                  <div className="text-right">
+                    <span className="text-2xl font-black text-rose-400 font-mono">
+                      {selectedPlatform.tomatometer_score}%
+                    </span>
+                    <span className="text-[10px] text-slate-400 block uppercase font-bold">Tomatometer</span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                  <div className="p-3 bg-navy-950 rounded-xl border border-navy-800">
+                    <span className="text-slate-500 block text-[10px] uppercase font-bold">Category</span>
+                    <span className="font-semibold text-white">{selectedPlatform.category}</span>
+                  </div>
+                  <div className="p-3 bg-navy-950 rounded-xl border border-navy-800">
+                    <span className="text-slate-500 block text-[10px] uppercase font-bold">Factual Tier</span>
+                    <span className="font-semibold text-emerald-400">{selectedPlatform.factual_rating}</span>
+                  </div>
+                  <div className="p-3 bg-navy-950 rounded-xl border border-navy-800">
+                    <span className="text-slate-500 block text-[10px] uppercase font-bold">Editorial Bias</span>
+                    <span className="font-semibold text-white">{selectedPlatform.bias_rating}</span>
+                  </div>
+                  <div className="p-3 bg-navy-950 rounded-xl border border-navy-800">
+                    <span className="text-slate-500 block text-[10px] uppercase font-bold">Audience Popcorn</span>
+                    <span className="font-semibold text-amber-300">🍿 {selectedPlatform.audience_score}%</span>
+                  </div>
+                </div>
+
+                <div className="space-y-4 text-xs">
+                  <div className="p-4 bg-navy-950 rounded-xl border border-navy-800 space-y-1">
+                    <span className="font-bold text-slate-300 block">📡 Aired & Broadcast Distribution:</span>
+                    <p className="text-slate-300 leading-relaxed">{selectedPlatform.aired_on}</p>
+                  </div>
+
+                  <div className="p-4 bg-navy-950 rounded-xl border border-navy-800 space-y-1">
+                    <span className="font-bold text-slate-300 block">🔍 Fact-Checking Bureau & Standards Record:</span>
+                    <p className="text-slate-300 leading-relaxed">{selectedPlatform.fact_check_record}</p>
+                  </div>
+
+                  <div className="p-4 bg-navy-950 rounded-xl border border-navy-800 space-y-1">
+                    <span className="font-bold text-slate-300 block">💬 Critic & Academic Consensus:</span>
+                    <p className="text-slate-300 italic leading-relaxed">"{selectedPlatform.critic_consensus}"</p>
+                  </div>
+
+                  <div className="p-4 bg-amber-950/30 rounded-xl border border-amber-900/40 space-y-1 text-amber-200">
+                    <span className="font-bold block">⚠️ Reader Caution & Guidance:</span>
+                    <p className="leading-relaxed">{selectedPlatform.reader_caution}</p>
+                  </div>
+
+                  <div className="text-[11px] text-slate-500 font-mono flex flex-wrap gap-4 pt-2">
+                    <span>Ownership: {selectedPlatform.ownership}</span>
+                    <span>Founded: {selectedPlatform.founded_year || 'N/A'}</span>
+                    <span>Headquarters: {selectedPlatform.headquarters || 'N/A'}</span>
+                  </div>
+                </div>
+
+                <div className="flex justify-end pt-4 border-t border-navy-800">
+                  <button
+                    type="button"
+                    onClick={() => setDetailsModalOpen(false)}
+                    className="px-5 py-2 text-xs font-semibold bg-brand-600 hover:bg-brand-500 text-white rounded-xl shadow transition"
+                  >
+                    Close Audit
+                  </button>
+                </div>
+
+              </div>
+            </div>
+          )}
+
+          {/* ========================================================= */}
+          {/* MODAL 3: ACADEMIC MODEL EVALUATION & CONFUSION MATRIX */}
+          {/* ========================================================= */}
+          {academicMetricsModalOpen && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in no-print">
+              <div className="bg-navy-900 border border-navy-800 rounded-3xl max-w-4xl w-full p-6 sm:p-8 shadow-2xl relative max-h-[90vh] overflow-y-auto space-y-6">
+                
+                <button
+                  type="button"
+                  onClick={() => setAcademicMetricsModalOpen(false)}
+                  className="absolute top-5 right-5 text-slate-400 hover:text-white"
+                >
+                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" />
+                  </svg>
+                </button>
+
+                <div>
+                  <h3 className="text-xl font-bold text-white flex items-center gap-2">
+                    <span>🔬</span> Machine Learning Model Performance & Evaluation
+                  </h3>
+                  <p className="text-xs text-slate-400 mt-1">
+                    Audited scikit-learn pipeline (TF-IDF + Logistic Regression) on 80:20 stratified split.
+                  </p>
+                </div>
+
+                {metrics ? (
+                  <div className="space-y-6">
+                    {/* Primary Metric Grid */}
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
+                      <div className="p-4 bg-navy-950 rounded-xl border border-navy-800">
+                        <span className="text-[10px] uppercase font-bold text-slate-400 block">Overall Accuracy</span>
+                        <span className="text-2xl font-black text-emerald-400 font-mono">{(metrics.accuracy * 100).toFixed(2)}%</span>
+                      </div>
+                      <div className="p-4 bg-navy-950 rounded-xl border border-navy-800">
+                        <span className="text-[10px] uppercase font-bold text-slate-400 block">Precision</span>
+                        <span className="text-2xl font-black text-brand-400 font-mono">{(metrics.precision * 100).toFixed(2)}%</span>
+                      </div>
+                      <div className="p-4 bg-navy-950 rounded-xl border border-navy-800">
+                        <span className="text-[10px] uppercase font-bold text-slate-400 block">Recall</span>
+                        <span className="text-2xl font-black text-indigo-400 font-mono">{(metrics.recall * 100).toFixed(2)}%</span>
+                      </div>
+                      <div className="p-4 bg-navy-950 rounded-xl border border-navy-800">
+                        <span className="text-[10px] uppercase font-bold text-slate-400 block">F1-Score</span>
+                        <span className="text-2xl font-black text-purple-400 font-mono">{(metrics.f1_score * 100).toFixed(2)}%</span>
+                      </div>
+                    </div>
+
+                    {/* Confusion Matrix Table */}
+                    <div className="p-4 bg-navy-950 rounded-xl border border-navy-800 space-y-3">
+                      <div className="flex justify-between items-center text-xs">
+                        <span className="font-bold text-white uppercase tracking-wider">Confusion Matrix</span>
+                        <span className="font-mono text-slate-400">{metrics.test_samples} Test Articles</span>
+                      </div>
+                      <table className="w-full text-center border-collapse text-xs">
+                        <thead>
+                          <tr>
+                            <th className="p-2"></th>
+                            <th className="p-2 font-bold text-slate-300 bg-navy-900 rounded-t border border-navy-800">Pred: REAL (0)</th>
+                            <th className="p-2 font-bold text-slate-300 bg-navy-900 rounded-t border border-navy-800">Pred: FAKE (1)</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr>
+                            <td className="p-2 font-bold text-slate-300 bg-navy-900 border border-navy-800 text-left">Actual: REAL (0)</td>
+                            <td className="p-3 bg-emerald-950/40 border border-emerald-800/40 text-emerald-300 font-mono font-bold text-lg">{metrics.confusion_matrix[0][0]} (TN)</td>
+                            <td className="p-3 bg-rose-950/30 border border-rose-800/30 text-rose-300 font-mono font-bold text-lg">{metrics.confusion_matrix[0][1]} (FP)</td>
+                          </tr>
+                          <tr>
+                            <td className="p-2 font-bold text-slate-300 bg-navy-900 border border-navy-800 text-left">Actual: FAKE (1)</td>
+                            <td className="p-3 bg-rose-950/30 border border-rose-800/30 text-rose-300 font-mono font-bold text-lg">{metrics.confusion_matrix[1][0]} (FN)</td>
+                            <td className="p-3 bg-emerald-950/40 border border-emerald-800/40 text-emerald-300 font-mono font-bold text-lg">{metrics.confusion_matrix[1][1]} (TP)</td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {/* Dataset Partition Specs */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs font-mono">
+                      <div className="p-3 bg-navy-950 rounded-xl border border-navy-800">
+                        <span className="text-slate-500 block text-[10px]">Total Corpus</span>
+                        <span className="font-bold text-white text-base">{metrics.total_samples} samples</span>
+                      </div>
+                      <div className="p-3 bg-navy-950 rounded-xl border border-navy-800">
+                        <span className="text-slate-500 block text-[10px]">Train Partition (80%)</span>
+                        <span className="font-bold text-white text-base">{metrics.train_samples} samples</span>
+                      </div>
+                      <div className="p-3 bg-navy-950 rounded-xl border border-navy-800">
+                        <span className="text-slate-500 block text-[10px]">Test Partition (20%)</span>
+                        <span className="font-bold text-white text-base">{metrics.test_samples} samples</span>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="text-center text-slate-500 py-8">Loading metrics...</div>
+                )}
+
+                <div className="flex justify-end pt-4 border-t border-navy-800">
+                  <button
+                    type="button"
+                    onClick={() => setAcademicMetricsModalOpen(false)}
+                    className="px-5 py-2 text-xs font-semibold bg-brand-600 hover:bg-brand-500 text-white rounded-xl shadow transition"
+                  >
+                    Close
+                  </button>
+                </div>
+
+              </div>
+            </div>
+          )}
+
+          {/* ========================================================= */}
+          {/* MODAL 4: PRINT / EXPORT REPORT MODAL */}
+          {/* ========================================================= */}
+          {printModalOpen && result && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
+              <div className="bg-navy-900 border border-navy-800 rounded-2xl max-w-2xl w-full p-6 shadow-2xl space-y-6 print-card">
+                
+                <div className="flex justify-between items-center pb-4 border-b border-navy-800">
+                  <div>
+                    <h3 className="text-lg font-bold text-white">Fake News Detection Verification Report</h3>
+                    <p className="text-xs text-slate-400 font-mono">Report Generated: {new Date().toLocaleString()}</p>
+                  </div>
+                  <span className={`text-xs px-3 py-1 rounded-full uppercase font-bold border ${
+                    result.label === 'REAL' ? 'bg-emerald-950 border-emerald-500 text-emerald-300' : 'bg-rose-950 border-rose-500 text-rose-300'
+                  }`}>
+                    {result.predicted_class}
+                  </span>
+                </div>
+
+                <div className="space-y-3 text-xs text-slate-300 max-h-[70vh] overflow-y-auto pr-1">
+                  <div><strong className="text-slate-400">Model Confidence:</strong> {result.confidence}% (Statistical lexical probability)</div>
+                  <div><strong className="text-slate-400">Credibility Rating:</strong> {result.credibility_score} / 100</div>
+                  <div><strong className="text-slate-400">Real Probability:</strong> {(result.real_probability * 100).toFixed(1)}% | <strong className="text-slate-400">Fake Probability:</strong> {(result.fake_probability * 100).toFixed(1)}%</div>
+                  {result.detected_platform && (
+                    <div><strong className="text-slate-400">Aired Platform:</strong> {result.detected_platform.name} (🍅 {result.detected_platform.tomatometer_score}% {result.detected_platform.tomatometer_status})</div>
+                  )}
+
+                  {/* Ground Truth Investigation Findings */}
+                  {investigationResult && (
+                    <div className="p-3 bg-navy-950 border border-brand-500/30 rounded-lg space-y-2">
+                      <div className="flex items-center justify-between">
+                        <strong className="text-brand-300">Live News Investigation Verdict:</strong>
+                        <span className="font-bold text-white font-mono">{investigationResult.verdict_icon} {investigationResult.verdict}</span>
+                      </div>
+                      <p className="text-slate-300 italic">"{investigationResult.claim_text}"</p>
+                      <p className="text-slate-400 text-[11px]">{investigationResult.short_explanation}</p>
+                      
+                      {investigationResult.key_facts && investigationResult.key_facts.length > 0 && (
+                        <div className="pt-1">
+                          <strong className="text-slate-300 block mb-1 text-[11px]">Established Facts:</strong>
+                          <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-slate-400">
+                            {investigationResult.key_facts.map((f, i) => (
+                              <li key={i}>{f}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      {investigationResult.sources && investigationResult.sources.length > 0 && (
+                        <div className="pt-1">
+                          <strong className="text-slate-300 block mb-1 text-[11px]">Key Grounded Sources ({investigationResult.sources.length}):</strong>
+                          <ul className="space-y-1 text-[10px] text-slate-400">
+                            {investigationResult.sources.slice(0, 4).map((s, i) => (
+                              <li key={i} className="flex items-center justify-between">
+                                <span className="font-medium text-slate-300 truncate max-w-[340px]">• {s.title} ({s.publisher})</span>
+                                <span className="font-mono text-[9px] uppercase px-1.5 py-0.2 rounded bg-navy-900 border border-navy-800 text-slate-400">[{s.relationship}]</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="p-3 bg-navy-950 border border-navy-800 rounded-lg text-xs leading-relaxed">
+                    <strong className="text-slate-300 block mb-1">Multi-Layer Summary:</strong>
+                    {result.summary_verdict}
+                  </div>
+                  <div className="p-3 bg-amber-950/30 border border-amber-900/40 rounded-lg text-[11px] text-amber-200 leading-relaxed">
+                    <strong>Disclaimer:</strong> {result.ai_disclaimer}
+                  </div>
+                </div>
+
+                <div className="flex justify-end space-x-3 pt-4 border-t border-navy-800 no-print">
+                  <button
+                    type="button"
+                    onClick={() => setPrintModalOpen(false)}
+                    className="px-4 py-2 text-xs font-semibold text-slate-400 hover:text-white"
+                  >
+                    Close
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="px-5 py-2 text-xs font-semibold bg-brand-600 hover:bg-brand-500 text-white rounded-xl shadow transition"
+                  >
+                    Print Report / Save PDF
+                  </button>
+                </div>
+
+              </div>
+            </div>
+          )}
+
+          {/* FOOTER */}
+          <footer className="border-t border-navy-800 bg-navy-950/80 py-6 mt-12 no-print">
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
+              <div className="flex items-center space-x-2">
+                <span className="font-bold text-slate-400">Fake News Detector</span>
+                <span>•</span>
+                <span>Explainable AI (XAI 1.0)</span>
+                <span>•</span>
+                <span>Media Platform Reliability Index</span>
+              </div>
+              <div className="flex items-center space-x-3 text-[11px] font-mono">
+                <span>FastAPI</span>
+                <span>•</span>
+                <span>Rotten Tomatoes / IMDb Scoring</span>
+                <span>•</span>
+                <span>React 18</span>
+              </div>
+            </div>
+          </footer>
+
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>

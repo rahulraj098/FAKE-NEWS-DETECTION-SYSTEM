@@ -1,0 +1,1413 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Fake News Detector — AI XAI 1.0</title>
+  
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            navy: {
+              950: '#070b14',
+              900: '#0b1120',
+              850: '#0f172a',
+              800: '#1e293b',
+              700: '#334155'
+            },
+            brand: {
+              50: '#eef2ff',
+              100: '#e0e7ff',
+              400: '#818cf8',
+              500: '#6366f1',
+              600: '#4f46e5',
+              700: '#4338ca'
+            },
+            fake: {
+              400: '#f87171',
+              500: '#ef4444',
+              600: '#dc2626',
+              950: '#450a0a'
+            },
+            real: {
+              400: '#4ade80',
+              500: '#22c55e',
+              600: '#16a34a',
+              950: '#052e16'
+            }
+          },
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'Fira Code', 'monospace']
+          }
+        }
+      }
+    }
+  </script>
+
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+
+  <!-- React 18 & ReactDOM UMD -->
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  
+  <!-- Babel Standalone for JSX -->
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #070b14;
+      color: #f1f5f9;
+    }
+    
+    /* Custom scrollbar */
+    ::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #0b1120;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #1e293b;
+      border-radius: 4px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #334155;
+    }
+
+    /* Print styling */
+    @media print {
+      body {
+        background-color: #ffffff !important;
+        color: #000000 !important;
+      }
+      .no-print {
+        display: none !important;
+      }
+      .print-only {
+        display: block !important;
+      }
+      .print-card {
+        border: 1px solid #ccc !important;
+        background: #fff !important;
+        color: #000 !important;
+        box-shadow: none !important;
+      }
+    }
+
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .animate-fade-in {
+      animation: fadeIn 0.35s ease-out forwards;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col bg-[#070b14] text-slate-100 antialiased selection:bg-brand-500/30 selection:text-brand-100">
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useMemo, useRef } = React;
+
+    // Detect API Base URL (defaults to http://127.0.0.1:8000 if opened via VS Code Live Server on port 5500/5501)
+    const API_BASE = (window.location.port === '5500' || window.location.port === '5501')
+      ? 'http://127.0.0.1:8000'
+      : window.location.origin;
+
+    const SAMPLES = {
+      real: "The Federal Reserve announced an interest rate decision today, keeping benchmark rates steady following the latest inflation report. Central bank officials emphasize data-dependent decision making regarding monetary policy adjustments heading into the next fiscal quarter, citing stable employment statistics and manufacturing output data.",
+      fake: "SHOCKING PROOF: Miracle berry discovered in Amazon rainforest burns 50 pounds of fat overnight with NO diet or exercise! BOMBSHELL REVELATION: Big Pharma suppressed this secret natural cure to keep patients sick forever! WATCH VIDEO BEFORE THE GOVERNMENT BANS THIS PAGE!",
+      nepal_flood: "Nepal is not affected by flood and there is no rain damage in Kathmandu.",
+      url_sample: "https://en.wikipedia.org/wiki/Artificial_intelligence"
+    };
+
+    function App() {
+      const [activeTab, setActiveTab] = useState('analyzer'); // 'analyzer' | 'metrics' | 'history'
+      const [inputMode, setInputMode] = useState('text'); // 'text' | 'url'
+      const [inputText, setInputText] = useState('');
+      const [inputUrl, setInputUrl] = useState('');
+      const [loading, setLoading] = useState(false);
+      const [error, setError] = useState(null);
+      const [result, setResult] = useState(null);
+      const [metrics, setMetrics] = useState(null);
+      const [health, setHealth] = useState({ status: 'checking', model_loaded: false });
+      const [history, setHistory] = useState([]);
+      const [historySearch, setHistorySearch] = useState('');
+      const [historyFilter, setHistoryFilter] = useState('ALL');
+      const [printModalOpen, setPrintModalOpen] = useState(false);
+
+      const resultRef = useRef(null);
+      const xaiRef = useRef(null);
+
+      // Load History and Health on Mount
+      useEffect(() => {
+        checkHealth();
+        loadMetrics();
+        loadLocalHistory();
+
+        const healthInterval = setInterval(checkHealth, 30000);
+        return () => clearInterval(healthInterval);
+      }, []);
+
+      const checkHealth = async () => {
+        try {
+          const res = await fetch(`${API_BASE}/health`);
+          if (res.ok) {
+            const data = await res.json();
+            setHealth(data);
+          } else {
+            setHealth({ status: 'OFFLINE', model_loaded: false });
+          }
+        } catch {
+          setHealth({ status: 'OFFLINE', model_loaded: false });
+        }
+      };
+
+      const loadMetrics = async () => {
+        try {
+          const res = await fetch(`${API_BASE}/metrics`);
+          if (res.ok) {
+            const data = await res.json();
+            setMetrics(data);
+          }
+        } catch (e) {
+          console.warn("Could not load metrics:", e);
+        }
+      };
+
+      const loadLocalHistory = () => {
+        try {
+          const saved = localStorage.getItem('fake_news_detector_history');
+          if (saved) {
+            setHistory(JSON.parse(saved));
+          }
+        } catch (e) {
+          console.warn("Error loading history from localStorage:", e);
+        }
+      };
+
+      const saveToHistory = (item) => {
+        try {
+          const entry = {
+            id: Date.now().toString(),
+            timestamp: new Date().toISOString(),
+            input_mode: inputMode,
+            title_snippet: item.article_title || (item.input_text.slice(0, 90) + (item.input_text.length > 90 ? '...' : '')),
+            domain: item.domain || null,
+            label: item.label,
+            predicted_class: item.predicted_class,
+            credibility_score: item.credibility_score,
+            confidence: item.confidence,
+            fake_probability: item.fake_probability,
+            real_probability: item.real_probability,
+            decision_score: item.decision_score,
+            word_count: item.word_count,
+            full_result: item
+          };
+          const updated = [entry, ...history.slice(0, 49)]; // Keep latest 50
+          setHistory(updated);
+          localStorage.setItem('fake_news_detector_history', JSON.stringify(updated));
+        } catch (e) {
+          console.warn("Failed saving history to localStorage:", e);
+        }
+      };
+
+      const deleteHistoryItem = (id) => {
+        const updated = history.filter(h => h.id !== id);
+        setHistory(updated);
+        localStorage.setItem('fake_news_detector_history', JSON.stringify(updated));
+      };
+
+      const clearAllHistory = () => {
+        if (window.confirm("Are you sure you want to clear your entire analysis history?")) {
+          setHistory([]);
+          localStorage.removeItem('fake_news_detector_history');
+        }
+      };
+
+      const handleAnalyze = async (e) => {
+        if (e) e.preventDefault();
+        setError(null);
+
+        if (inputMode === 'text') {
+          const trimmed = inputText.trim();
+          if (trimmed.length < 5) {
+            setError("Please enter at least 5 characters of news headline or article text.");
+            return;
+          }
+          if (trimmed.length > 50000) {
+            setError("Input text is too long (maximum 50,000 characters).");
+            return;
+          }
+        } else {
+          const trimmedUrl = inputUrl.trim();
+          if (!trimmedUrl) {
+            setError("Please enter a valid web article URL.");
+            return;
+          }
+          if (!/^https?:\/\//i.test(trimmedUrl)) {
+            setError("URL must begin with http:// or https://");
+            return;
+          }
+        }
+
+        setLoading(true);
+        const endpoint = inputMode === 'text' ? '/predict-text' : '/predict-url';
+        const payload = inputMode === 'text' ? { text: inputText.trim() } : { url: inputUrl.trim() };
+
+        try {
+          const res = await fetch(`${API_BASE}${endpoint}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+
+          const data = await res.json();
+          if (!res.ok) {
+            throw new Error(data.detail || "Analysis request failed.");
+          }
+
+          const enhancedResult = {
+            ...data,
+            input_text: inputMode === 'text' ? inputText : (data.article_title || inputUrl),
+            input_mode: inputMode
+          };
+
+          setResult(enhancedResult);
+          saveToHistory(enhancedResult);
+
+          setTimeout(() => {
+            if (resultRef.current) {
+              resultRef.current.scrollIntoView({ behavior: 'smooth' });
+            }
+          }, 100);
+
+        } catch (err) {
+          setError(err.message || "Unable to connect to FastAPI backend at http://127.0.0.1:8000. Ensure the server is running.");
+        } finally {
+          setLoading(false);
+        }
+      };
+
+      const loadPreset = (type) => {
+        setError(null);
+        if (type === 'real') {
+          setInputMode('text');
+          setInputText(SAMPLES.real);
+        } else if (type === 'fake') {
+          setInputMode('text');
+          setInputText(SAMPLES.fake);
+        } else if (type === 'nepal') {
+          setInputMode('text');
+          setInputText(SAMPLES.nepal_flood);
+        } else if (type === 'url') {
+          setInputMode('url');
+          setInputUrl(SAMPLES.url_sample);
+        }
+      };
+
+      const clearInput = () => {
+        if (inputMode === 'text') setInputText('');
+        else setInputUrl('');
+        setError(null);
+      };
+
+      const reloadFromHistory = (item) => {
+        setResult(item.full_result);
+        setActiveTab('analyzer');
+        setTimeout(() => {
+          if (resultRef.current) {
+            resultRef.current.scrollIntoView({ behavior: 'smooth' });
+          }
+        }, 100);
+      };
+
+      // Filtered history list
+      const filteredHistory = useMemo(() => {
+        return history.filter(item => {
+          const matchesFilter = historyFilter === 'ALL' || item.label === historyFilter;
+          const matchesSearch = !historySearch || 
+            item.title_snippet.toLowerCase().includes(historySearch.toLowerCase()) ||
+            (item.domain && item.domain.toLowerCase().includes(historySearch.toLowerCase()));
+          return matchesFilter && matchesSearch;
+        });
+      }, [history, historyFilter, historySearch]);
+
+      return (
+        <div className="min-h-screen flex flex-col justify-between">
+          {/* HEADER BAR */}
+          <header className="border-b border-navy-800 bg-navy-950/90 backdrop-blur sticky top-0 z-40 no-print">
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-4">
+              
+              {/* Product Identity */}
+              <div className="flex items-center space-x-3.5">
+                <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-brand-600 to-violet-600 flex items-center justify-center shadow-lg shadow-brand-500/20 border border-brand-400/30">
+                  <svg className="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+                  </svg>
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h1 className="text-base sm:text-lg font-bold text-white tracking-tight">Fake News Detector</h1>
+                    <span className="bg-brand-500/10 text-brand-400 text-[11px] font-semibold px-2 py-0.5 rounded-md border border-brand-500/20">AI XAI 1.0</span>
+                  </div>
+                  <p className="text-xs text-slate-400">Explainable AI for News Credibility Analysis</p>
+                </div>
+              </div>
+
+              {/* Navigation Tabs */}
+              <nav className="flex items-center space-x-1 bg-navy-900 p-1 rounded-xl border border-navy-800 text-xs font-medium">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('analyzer')}
+                  className={`px-3.5 py-1.5 rounded-lg transition-all flex items-center space-x-1.5 ${
+                    activeTab === 'analyzer' 
+                      ? 'bg-brand-600 text-white shadow' 
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
+                  </svg>
+                  <span>Analyzer</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('metrics')}
+                  className={`px-3.5 py-1.5 rounded-lg transition-all flex items-center space-x-1.5 ${
+                    activeTab === 'metrics' 
+                      ? 'bg-brand-600 text-white shadow' 
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+                  </svg>
+                  <span>Model Performance</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('history')}
+                  className={`px-3.5 py-1.5 rounded-lg transition-all flex items-center space-x-1.5 relative ${
+                    activeTab === 'history' 
+                      ? 'bg-brand-600 text-white shadow' 
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                  </svg>
+                  <span>History</span>
+                  {history.length > 0 && (
+                    <span className="ml-1 px-1.5 py-0.2 bg-navy-800 text-slate-300 rounded-full text-[10px] font-mono">
+                      {history.length}
+                    </span>
+                  )}
+                </button>
+              </nav>
+
+              {/* Backend Status Badge */}
+              <div className="flex items-center space-x-2 text-xs bg-navy-900/90 border border-navy-800 px-3 py-1.5 rounded-xl">
+                <span className={`w-2.5 h-2.5 rounded-full ${health.status === 'OK' ? 'bg-emerald-400 animate-pulse' : 'bg-rose-500'}`}></span>
+                <span className="text-slate-300 font-mono text-[11px]">
+                  {health.status === 'OK' ? `FastAPI Online (${health.sample_count || 450} samples)` : 'Backend Offline'}
+                </span>
+              </div>
+
+            </div>
+          </header>
+
+          {/* MAIN APPLICATION CONTAINER */}
+          <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8">
+
+            {/* TAB 1: MAIN NEWS ANALYZER */}
+            {activeTab === 'analyzer' && (
+              <div className="space-y-8 animate-fade-in">
+                
+                {/* Input Card */}
+                <div className="bg-navy-900/70 border border-navy-800/80 rounded-2xl p-5 sm:p-7 shadow-xl shadow-black/40 backdrop-blur">
+                  
+                  {/* Mode Selector & Quick Sample Presets */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 pb-5 border-b border-navy-800/60 mb-5">
+                    <div className="flex items-center space-x-1.5 bg-navy-950/80 p-1 rounded-xl border border-navy-800 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => { setInputMode('text'); setError(null); }}
+                        className={`px-3.5 py-2 font-medium rounded-lg transition-all flex items-center space-x-2 ${
+                          inputMode === 'text' 
+                            ? 'bg-brand-600 text-white shadow-md' 
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 6h16M4 12h16M4 18h7" />
+                        </svg>
+                        <span>Analyze Text</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => { setInputMode('url'); setError(null); }}
+                        className={`px-3.5 py-2 font-medium rounded-lg transition-all flex items-center space-x-2 ${
+                          inputMode === 'url' 
+                            ? 'bg-brand-600 text-white shadow-md' 
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
+                        </svg>
+                        <span>Analyze URL</span>
+                      </button>
+                    </div>
+
+                    {/* Presets & Clear */}
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="text-slate-400 font-medium mr-1">Load Demo Sample:</span>
+                      <button
+                        type="button"
+                        onClick={() => loadPreset('real')}
+                        className="px-2.5 py-1.5 rounded-lg bg-emerald-950/40 text-emerald-400 border border-emerald-800/40 hover:bg-emerald-900/40 transition font-medium"
+                      >
+                        Authentic News
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => loadPreset('fake')}
+                        className="px-2.5 py-1.5 rounded-lg bg-rose-950/40 text-rose-400 border border-rose-800/40 hover:bg-rose-900/40 transition font-medium"
+                      >
+                        Deceptive Clickbait
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => loadPreset('nepal')}
+                        className="px-2.5 py-1.5 rounded-lg bg-amber-950/40 text-amber-300 border border-amber-800/40 hover:bg-amber-900/40 transition font-medium"
+                        title="Tests the live media fact-checking engine for real-world disaster claims"
+                      >
+                        Fact-Check Event
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Form Controls */}
+                  <form onSubmit={handleAnalyze} className="space-y-4">
+                    {inputMode === 'text' ? (
+                      <div className="space-y-2">
+                        <div className="flex justify-between items-center text-xs font-semibold uppercase tracking-wider text-slate-400">
+                          <label htmlFor="news-text-input">News Article Content or Headline</label>
+                          <div className="flex items-center space-x-3 text-slate-500 font-mono text-[11px]">
+                            <span>{inputText.length} characters</span>
+                            <span>•</span>
+                            <span>{inputText.trim() ? inputText.trim().split(/\s+/).length : 0} words</span>
+                            {inputText && (
+                              <button
+                                type="button"
+                                onClick={clearInput}
+                                className="text-rose-400 hover:text-rose-300 underline font-sans ml-2"
+                              >
+                                Clear
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        <textarea
+                          id="news-text-input"
+                          rows="6"
+                          value={inputText}
+                          onChange={(e) => setInputText(e.target.value)}
+                          placeholder="Paste news headline, article excerpt, or complete statement here to analyze credibility, bias, and feature contributions..."
+                          className="w-full bg-navy-950/90 border border-navy-800 rounded-xl p-4 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-brand-500/80 transition-all resize-y leading-relaxed font-sans"
+                        ></textarea>
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        <div className="flex justify-between items-center text-xs font-semibold uppercase tracking-wider text-slate-400">
+                          <label htmlFor="news-url-input">Web Article URL</label>
+                          {inputUrl && (
+                            <button
+                              type="button"
+                              onClick={clearInput}
+                              className="text-rose-400 hover:text-rose-300 text-[11px] underline font-sans"
+                            >
+                              Clear
+                            </button>
+                          )}
+                        </div>
+                        <div className="relative">
+                          <input
+                            id="news-url-input"
+                            type="url"
+                            value={inputUrl}
+                            onChange={(e) => setInputUrl(e.target.value)}
+                            placeholder="https://www.reuters.com/world/... or https://en.wikipedia.org/wiki/..."
+                            className="w-full bg-navy-950/90 border border-navy-800 rounded-xl px-4 py-3 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-brand-500/80 transition-all font-mono"
+                          />
+                        </div>
+                        <div className="text-[11px] text-slate-500 flex items-center space-x-1.5 pt-1">
+                          <svg className="w-3.5 h-3.5 text-brand-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                          </svg>
+                          <span>Equipped with SSRF protection: Localhost and internal network addresses are blocked.</span>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Error Banner */}
+                    {error && (
+                      <div className="p-4 bg-rose-950/50 border border-rose-800/60 rounded-xl text-rose-300 text-sm flex items-start space-x-2.5 animate-fade-in">
+                        <svg className="w-5 h-5 flex-shrink-0 text-rose-400 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                        </svg>
+                        <div className="flex-1 leading-relaxed">
+                          <span className="font-semibold">Analysis Failed:</span> {error}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Submit Button */}
+                    <div className="pt-2">
+                      <button
+                        type="submit"
+                        disabled={loading}
+                        className="w-full py-3.5 px-6 bg-gradient-to-r from-brand-600 via-indigo-600 to-violet-600 hover:from-brand-500 hover:to-violet-500 text-white font-semibold rounded-xl shadow-lg shadow-brand-600/25 transition-all flex items-center justify-center space-x-2.5 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                      >
+                        {loading ? (
+                          <>
+                            <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
+                            <span>Extracting Features & Computing XAI Decomposition...</span>
+                          </>
+                        ) : (
+                          <>
+                            <svg className="w-5 h-5 text-indigo-200" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
+                            </svg>
+                            <span>Analyze Credibility & Explain Features</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </form>
+                </div>
+
+                {/* RESULT & EXPLAINABLE AI SECTION */}
+                {result && (
+                  <div ref={resultRef} className="space-y-8 animate-fade-in">
+                    
+                    {/* Primary Prediction Verdict Card */}
+                    <div className="bg-navy-900/80 border border-navy-800 rounded-2xl p-6 sm:p-8 shadow-2xl relative overflow-hidden">
+                      <div className="absolute top-0 right-0 w-96 h-96 bg-brand-500/5 rounded-full blur-3xl pointer-events-none"></div>
+
+                      <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6 pb-6 border-b border-navy-800/80">
+                        
+                        {/* Class Badge & Label */}
+                        <div className="flex items-center space-x-4">
+                          <div className={`w-16 h-16 rounded-2xl flex items-center justify-center shadow-lg border ${
+                            result.label === 'REAL' 
+                              ? 'bg-emerald-950/60 border-emerald-600/40 text-emerald-400' 
+                              : 'bg-rose-950/60 border-rose-600/40 text-rose-400'
+                          }`}>
+                            {result.label === 'REAL' ? (
+                              <svg className="w-9 h-9" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                              </svg>
+                            ) : (
+                              <svg className="w-9 h-9" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                              </svg>
+                            )}
+                          </div>
+                          <div>
+                            <span className="text-[11px] uppercase font-bold tracking-widest text-slate-400">Classification Verdict</span>
+                            <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white flex items-center gap-3">
+                              {result.predicted_class}
+                              <span className={`text-xs px-3 py-1 rounded-full uppercase font-bold border ${
+                                result.label === 'REAL' 
+                                  ? 'bg-emerald-950/80 border-emerald-500/40 text-emerald-300' 
+                                  : 'bg-rose-950/80 border-rose-500/40 text-rose-300'
+                              }`}>
+                                {result.confidence}% Model Confidence
+                              </span>
+                            </h2>
+                            <p className="text-xs text-slate-400 mt-1">
+                              Analysis timestamp: <span className="font-mono text-slate-300">{result.analysis_timestamp}</span>
+                            </p>
+                          </div>
+                        </div>
+
+                        {/* Credibility Score Meter */}
+                        <div className="bg-navy-950/70 border border-navy-800 p-4 rounded-xl text-center sm:text-right min-w-[180px]">
+                          <span className="text-xs uppercase font-semibold text-slate-400">Credibility Rating</span>
+                          <div className="text-3xl sm:text-4xl font-black text-white mt-0.5">
+                            {result.credibility_score}
+                            <span className="text-sm font-normal text-slate-400"> / 100</span>
+                          </div>
+                          <span className="text-[10px] text-slate-500 font-mono">
+                            {result.credibility_score >= 60 ? 'High Credibility' : (result.credibility_score >= 40 ? 'Borderline' : 'Low Credibility')}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Probability Distribution Bar */}
+                      <div className="py-6 space-y-2">
+                        <div className="flex justify-between text-xs font-semibold">
+                          <span className="text-emerald-400 flex items-center gap-1.5">
+                            <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
+                            Likely Real: {(result.real_probability * 100).toFixed(1)}%
+                          </span>
+                          <span className="text-rose-400 flex items-center gap-1.5">
+                            <span className="w-2 h-2 rounded-full bg-rose-400"></span>
+                            Likely Fake: {(result.fake_probability * 100).toFixed(1)}%
+                          </span>
+                        </div>
+                        <div className="h-3 w-full bg-navy-950 rounded-full overflow-hidden flex border border-navy-800">
+                          <div 
+                            className="bg-emerald-500 h-full transition-all duration-700 ease-out" 
+                            style={{ width: `${result.real_probability * 100}%` }}
+                            title={`Real Probability: ${(result.real_probability * 100).toFixed(1)}%`}
+                          ></div>
+                          <div 
+                            className="bg-rose-500 h-full transition-all duration-700 ease-out" 
+                            style={{ width: `${result.fake_probability * 100}%` }}
+                            title={`Fake Probability: ${(result.fake_probability * 100).toFixed(1)}%`}
+                          ></div>
+                        </div>
+                        <div className="flex justify-between text-[11px] text-slate-500 font-mono pt-1">
+                          <span>Decision Score (Logit z): {result.decision_score > 0 ? `+${result.decision_score}` : result.decision_score}</span>
+                          <span>Model Intercept b: {result.intercept}</span>
+                        </div>
+                      </div>
+
+                      {/* Summary Verdict Box */}
+                      <div className="p-4 bg-navy-950/60 rounded-xl border border-navy-800 text-sm text-slate-200 leading-relaxed space-y-2">
+                        <div className="font-semibold text-brand-300 flex items-center gap-2">
+                          <svg className="w-4 h-4 text-brand-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                          </svg>
+                          <span>Summary Explanation:</span>
+                        </div>
+                        <p>{result.summary_verdict}</p>
+                      </div>
+
+                      {/* Scraped Article Metadata (If URL) */}
+                      {result.domain && (
+                        <div className="mt-4 p-4 bg-navy-950/40 rounded-xl border border-navy-800 text-xs text-slate-300 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+                          <div>
+                            <span className="text-slate-500 font-medium block">Title:</span>
+                            <span className="font-semibold text-white truncate block">{result.article_title || 'N/A'}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-500 font-medium block">Domain / Host:</span>
+                            <span className="font-mono text-brand-300 truncate block">{result.domain}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-500 font-medium block">Author:</span>
+                            <span className="text-white truncate block">{result.article_author || 'Not Specified'}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-500 font-medium block">Publish Date:</span>
+                            <span className="text-white truncate block">{result.published_date || 'Unknown'}</span>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Mandatory Disclaimer Box */}
+                      <div className="mt-5 p-3.5 bg-amber-950/20 border border-amber-900/40 rounded-xl text-xs text-amber-200/90 flex items-start space-x-2.5">
+                        <svg className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 9v2m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                        </svg>
+                        <div className="leading-relaxed">
+                          <span className="font-semibold text-amber-300">Disclaimer: </span>
+                          {result.ai_disclaimer}
+                        </div>
+                      </div>
+
+                      {/* Quick Action Buttons */}
+                      <div className="mt-6 flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-navy-800">
+                        <div className="flex items-center space-x-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (xaiRef.current) xaiRef.current.scrollIntoView({ behavior: 'smooth' });
+                            }}
+                            className="px-3.5 py-2 text-xs font-semibold bg-brand-600/20 hover:bg-brand-600/30 text-brand-300 border border-brand-500/30 rounded-lg transition flex items-center space-x-1.5"
+                          >
+                            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7" />
+                            </svg>
+                            <span>Inspect Feature Importance (XAI)</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setPrintModalOpen(true)}
+                            className="px-3.5 py-2 text-xs font-semibold bg-navy-800 hover:bg-navy-700 text-slate-200 border border-navy-700 rounded-lg transition flex items-center space-x-1.5"
+                          >
+                            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
+                            </svg>
+                            <span>Export / Print Report</span>
+                          </button>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            clearInput();
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                          }}
+                          className="px-3.5 py-2 text-xs font-semibold text-slate-400 hover:text-slate-200 transition"
+                        >
+                          Analyze Another Article ↑
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* DEDICATED EXPLAINABLE AI (XAI) CARD */}
+                    <div ref={xaiRef} className="bg-navy-900/80 border border-navy-800 rounded-2xl p-6 sm:p-8 shadow-xl space-y-6">
+                      
+                      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-4 border-b border-navy-800">
+                        <div className="flex items-center space-x-3">
+                          <div className="w-10 h-10 rounded-xl bg-indigo-950/60 border border-indigo-700/40 text-indigo-400 flex items-center justify-center">
+                            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
+                            </svg>
+                          </div>
+                          <div>
+                            <h3 className="text-lg font-bold text-white">Genuine Explainable AI (XAI) Decomposition</h3>
+                            <p className="text-xs text-slate-400">
+                              Additive Feature Attribution: Exact mathematical term contribution = TF-IDF weight × Logistic Regression coefficient
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center space-x-3 text-xs font-mono">
+                          <span className="flex items-center gap-1.5 text-emerald-400 bg-emerald-950/60 px-2.5 py-1 rounded-md border border-emerald-800/40">
+                            <span className="w-2 h-2 rounded-full bg-emerald-400"></span> Negative Weight: Supports REAL
+                          </span>
+                          <span className="flex items-center gap-1.5 text-rose-400 bg-rose-950/60 px-2.5 py-1 rounded-md border border-rose-800/40">
+                            <span className="w-2 h-2 rounded-full bg-rose-400"></span> Positive Weight: Supports FAKE
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Educational Explainability Box */}
+                      <div className="p-4 bg-navy-950/60 rounded-xl border border-navy-800/80 text-xs text-slate-300 leading-relaxed space-y-1.5">
+                        <div className="font-semibold text-slate-200">How this model computes explanations:</div>
+                        <p>
+                          The classifier calculates the linear decision logit: <code className="text-brand-300 font-mono">z = b + Σ(tfidf_j × w_j)</code>. 
+                          Because the model treats <span className="text-rose-400 font-semibold">FAKE as Class 1</span>, any term with a positive contribution pushes the score towards FAKE. 
+                          Conversely, terms with negative contributions decrease log-odds of FAKE, thereby directly supporting the <span className="text-emerald-400 font-semibold">REAL / Credible</span> prediction.
+                        </p>
+                        <p className="text-slate-400 text-[11px] pt-1 italic">
+                          Note: Feature contributions represent learned statistical associations from the training corpus and do not constitute independent factual verification.
+                        </p>
+                      </div>
+
+                      {/* Two Column Feature Contribution Breakdown */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                        
+                        {/* Top Features Supporting REAL */}
+                        <div className="bg-navy-950/70 border border-emerald-900/30 rounded-xl p-5 space-y-3">
+                          <div className="flex items-center justify-between pb-2 border-b border-navy-800">
+                            <span className="text-xs font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
+                              <svg className="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 13l4 4L19 7" />
+                              </svg>
+                              Signals Supporting Real / Credible
+                            </span>
+                            <span className="text-[11px] font-mono text-slate-500">
+                              {result.top_real_contributors ? result.top_real_contributors.length : 0} terms
+                            </span>
+                          </div>
+
+                          {result.top_real_contributors && result.top_real_contributors.length > 0 ? (
+                            <div className="space-y-2.5">
+                              {result.top_real_contributors.map((item, idx) => (
+                                <div key={idx} className="space-y-1">
+                                  <div className="flex justify-between items-center text-xs">
+                                    <span className="font-semibold text-slate-200 font-mono">{item.feature}</span>
+                                    <div className="flex items-center space-x-2 text-[11px] font-mono">
+                                      <span className="text-slate-400">TF-IDF: {item.tfidf_value}</span>
+                                      <span className="text-emerald-400 font-bold">{item.contribution}</span>
+                                    </div>
+                                  </div>
+                                  <div className="w-full h-1.5 bg-navy-900 rounded-full overflow-hidden">
+                                    <div 
+                                      className="bg-emerald-500 h-full rounded-full transition-all duration-500"
+                                      style={{ width: `${Math.min(100, Math.abs(item.contribution) * 200)}%` }}
+                                    ></div>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <div className="py-6 text-center text-slate-500 text-xs">
+                              No prominent terms with negative weights detected in this article.
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Top Features Supporting FAKE */}
+                        <div className="bg-navy-950/70 border border-rose-900/30 rounded-xl p-5 space-y-3">
+                          <div className="flex items-center justify-between pb-2 border-b border-navy-800">
+                            <span className="text-xs font-bold uppercase tracking-wider text-rose-400 flex items-center gap-1.5">
+                              <svg className="w-4 h-4 text-rose-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                              </svg>
+                              Signals Supporting Fake / Deceptive
+                            </span>
+                            <span className="text-[11px] font-mono text-slate-500">
+                              {result.top_fake_contributors ? result.top_fake_contributors.length : 0} terms
+                            </span>
+                          </div>
+
+                          {result.top_fake_contributors && result.top_fake_contributors.length > 0 ? (
+                            <div className="space-y-2.5">
+                              {result.top_fake_contributors.map((item, idx) => (
+                                <div key={idx} className="space-y-1">
+                                  <div className="flex justify-between items-center text-xs">
+                                    <span className="font-semibold text-slate-200 font-mono">{item.feature}</span>
+                                    <div className="flex items-center space-x-2 text-[11px] font-mono">
+                                      <span className="text-slate-400">TF-IDF: {item.tfidf_value}</span>
+                                      <span className="text-rose-400 font-bold">+{item.contribution}</span>
+                                    </div>
+                                  </div>
+                                  <div className="w-full h-1.5 bg-navy-900 rounded-full overflow-hidden">
+                                    <div 
+                                      className="bg-rose-500 h-full rounded-full transition-all duration-500"
+                                      style={{ width: `${Math.min(100, Math.abs(item.contribution) * 200)}%` }}
+                                    ></div>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <div className="py-6 text-center text-slate-500 text-xs">
+                              No prominent terms with positive deceptive weights detected in this article.
+                            </div>
+                          )}
+                        </div>
+
+                      </div>
+
+                      {/* Word-Level Highlights Badges */}
+                      {result.xai_highlights && result.xai_highlights.length > 0 && (
+                        <div className="space-y-2.5 pt-2">
+                          <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+                            <svg className="w-4 h-4 text-indigo-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z" />
+                            </svg>
+                            <span>Extracted Token Attributions</span>
+                          </div>
+                          <div className="p-4 bg-navy-950/70 border border-navy-800 rounded-xl flex flex-wrap gap-2">
+                            {result.xai_highlights.map((item, idx) => (
+                              <span
+                                key={idx}
+                                className={`text-xs px-2.5 py-1 rounded-lg font-mono font-medium border flex items-center gap-1.5 ${
+                                  item.sentiment === 'deceptive'
+                                    ? 'bg-rose-950/60 border-rose-800/50 text-rose-300'
+                                    : 'bg-emerald-950/60 border-emerald-800/50 text-emerald-300'
+                                }`}
+                                title={`Contribution weight: ${item.weight > 0 ? `+${item.weight}` : item.weight}`}
+                              >
+                                <span>{item.word}</span>
+                                <span className="text-[10px] opacity-75 font-bold">
+                                  {item.weight > 0 ? `+${item.weight}` : item.weight}
+                                </span>
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                    </div>
+
+                  </div>
+                )}
+
+              </div>
+            )}
+
+            {/* TAB 2: MODEL PERFORMANCE EVALUATION DASHBOARD */}
+            {activeTab === 'metrics' && (
+              <div className="space-y-8 animate-fade-in">
+                
+                {/* Header Banner */}
+                <div className="bg-navy-900/80 border border-navy-800 rounded-2xl p-6 sm:p-7 shadow-xl">
+                  <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                    <div>
+                      <h2 className="text-xl sm:text-2xl font-bold text-white tracking-tight flex items-center gap-2.5">
+                        <svg className="w-6 h-6 text-brand-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+                        </svg>
+                        Model Performance & Academic Audit
+                      </h2>
+                      <p className="text-xs text-slate-400 mt-1">
+                        Comprehensive evaluation metrics computed strictly from the unseen 20% holdout test set (no data leakage).
+                      </p>
+                    </div>
+
+                    <div className="flex items-center space-x-2 text-xs font-mono bg-navy-950 px-3 py-1.5 rounded-lg border border-navy-800">
+                      <span className="text-slate-400">Dataset Split:</span>
+                      <span className="text-emerald-400 font-bold">{metrics?.split_ratio || "80:20 Stratified"}</span>
+                    </div>
+                  </div>
+                </div>
+
+                {metrics ? (
+                  <div className="space-y-8">
+                    
+                    {/* Primary Metric 4-Card Grid */}
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                      
+                      {/* Accuracy */}
+                      <div className="bg-navy-900/80 border border-navy-800 p-5 rounded-2xl shadow text-center space-y-1">
+                        <span className="text-[11px] uppercase font-bold tracking-wider text-slate-400">Overall Accuracy</span>
+                        <div className="text-3xl sm:text-4xl font-black text-emerald-400 font-mono">
+                          {(metrics.accuracy * 100).toFixed(2)}%
+                        </div>
+                        <span className="text-[10px] text-slate-500 block">Correct predictions across test set</span>
+                      </div>
+
+                      {/* Precision */}
+                      <div className="bg-navy-900/80 border border-navy-800 p-5 rounded-2xl shadow text-center space-y-1">
+                        <span className="text-[11px] uppercase font-bold tracking-wider text-slate-400">Binary Precision</span>
+                        <div className="text-3xl sm:text-4xl font-black text-brand-400 font-mono">
+                          {(metrics.precision * 100).toFixed(2)}%
+                        </div>
+                        <span className="text-[10px] text-slate-500 block">Class 1 (FAKE) precision</span>
+                      </div>
+
+                      {/* Recall */}
+                      <div className="bg-navy-900/80 border border-navy-800 p-5 rounded-2xl shadow text-center space-y-1">
+                        <span className="text-[11px] uppercase font-bold tracking-wider text-slate-400">Binary Recall</span>
+                        <div className="text-3xl sm:text-4xl font-black text-indigo-400 font-mono">
+                          {(metrics.recall * 100).toFixed(2)}%
+                        </div>
+                        <span className="text-[10px] text-slate-500 block">Class 1 (FAKE) sensitivity</span>
+                      </div>
+
+                      {/* F1 Score */}
+                      <div className="bg-navy-900/80 border border-navy-800 p-5 rounded-2xl shadow text-center space-y-1">
+                        <span className="text-[11px] uppercase font-bold tracking-wider text-slate-400">F1 Score</span>
+                        <div className="text-3xl sm:text-4xl font-black text-purple-400 font-mono">
+                          {(metrics.f1_score * 100).toFixed(2)}%
+                        </div>
+                        <span className="text-[10px] text-slate-500 block">Harmonic mean of precision & recall</span>
+                      </div>
+
+                    </div>
+
+                    {/* Detailed Breakdowns: Confusion Matrix & Per-Class Table */}
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+                      
+                      {/* Confusion Matrix (6 Cols) */}
+                      <div className="lg:col-span-6 bg-navy-900/80 border border-navy-800 rounded-2xl p-6 shadow space-y-4">
+                        <div className="flex items-center justify-between pb-3 border-b border-navy-800">
+                          <h3 className="text-sm font-bold uppercase tracking-wider text-white">
+                            Confusion Matrix Evaluation
+                          </h3>
+                          <span className="text-xs text-slate-400 font-mono">
+                            {metrics.test_samples} Holdout Test Articles
+                          </span>
+                        </div>
+
+                        <p className="text-xs text-slate-400">
+                          Axes: Rows represent <strong className="text-white">Actual Ground Truth</strong>, Columns represent <strong className="text-white">Model Predictions</strong>.
+                        </p>
+
+                        <div className="overflow-x-auto pt-2">
+                          <table className="w-full text-center border-collapse text-xs">
+                            <thead>
+                              <tr>
+                                <th className="p-2.5"></th>
+                                <th className="p-2.5 font-bold text-slate-300 bg-navy-950/90 rounded-t-lg border border-navy-800">Pred: REAL (0)</th>
+                                <th className="p-2.5 font-bold text-slate-300 bg-navy-950/90 rounded-t-lg border border-navy-800">Pred: FAKE (1)</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              <tr>
+                                <td className="p-2.5 font-bold text-slate-300 bg-navy-950/90 border border-navy-800 text-left">
+                                  Actual: REAL (0)
+                                </td>
+                                <td className="p-4 bg-emerald-950/40 border border-emerald-800/40 text-emerald-300">
+                                  <div className="text-xl font-bold font-mono">{metrics.confusion_matrix[0][0]}</div>
+                                  <div className="text-[10px] text-emerald-400/80 uppercase">True Real (TN)</div>
+                                </td>
+                                <td className="p-4 bg-rose-950/30 border border-rose-800/30 text-rose-300">
+                                  <div className="text-xl font-bold font-mono">{metrics.confusion_matrix[0][1]}</div>
+                                  <div className="text-[10px] text-rose-400/80 uppercase">False Fake (FP)</div>
+                                </td>
+                              </tr>
+                              <tr>
+                                <td className="p-2.5 font-bold text-slate-300 bg-navy-950/90 border border-navy-800 text-left">
+                                  Actual: FAKE (1)
+                                </td>
+                                <td className="p-4 bg-rose-950/30 border border-rose-800/30 text-rose-300">
+                                  <div className="text-xl font-bold font-mono">{metrics.confusion_matrix[1][0]}</div>
+                                  <div className="text-[10px] text-rose-400/80 uppercase">False Real (FN)</div>
+                                </td>
+                                <td className="p-4 bg-emerald-950/40 border border-emerald-800/40 text-emerald-300">
+                                  <div className="text-xl font-bold font-mono">{metrics.confusion_matrix[1][1]}</div>
+                                  <div className="text-[10px] text-emerald-400/80 uppercase">True Fake (TP)</div>
+                                </td>
+                              </tr>
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+
+                      {/* Per-Class Classification Report (6 Cols) */}
+                      <div className="lg:col-span-6 bg-navy-900/80 border border-navy-800 rounded-2xl p-6 shadow space-y-4">
+                        <div className="flex items-center justify-between pb-3 border-b border-navy-800">
+                          <h3 className="text-sm font-bold uppercase tracking-wider text-white">
+                            Classification Report Breakdown
+                          </h3>
+                          <span className="text-xs text-brand-400 font-mono">Per-Class Metrics</span>
+                        </div>
+
+                        {metrics.per_class_metrics ? (
+                          <div className="overflow-x-auto">
+                            <table className="w-full text-left text-xs border-collapse font-sans">
+                              <thead>
+                                <tr className="border-b border-navy-800 text-slate-400 uppercase text-[10px]">
+                                  <th className="py-2.5 px-3">Class</th>
+                                  <th className="py-2.5 px-3">Precision</th>
+                                  <th className="py-2.5 px-3">Recall</th>
+                                  <th className="py-2.5 px-3">F1-Score</th>
+                                  <th className="py-2.5 px-3">Support</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-navy-800/60 font-mono">
+                                <tr>
+                                  <td className="py-3 px-3 font-semibold text-emerald-400 font-sans">REAL (0)</td>
+                                  <td className="py-3 px-3 text-slate-200">{(metrics.per_class_metrics.REAL.precision * 100).toFixed(2)}%</td>
+                                  <td className="py-3 px-3 text-slate-200">{(metrics.per_class_metrics.REAL.recall * 100).toFixed(2)}%</td>
+                                  <td className="py-3 px-3 text-slate-200">{(metrics.per_class_metrics.REAL.f1_score * 100).toFixed(2)}%</td>
+                                  <td className="py-3 px-3 text-slate-400">{metrics.per_class_metrics.REAL.support}</td>
+                                </tr>
+                                <tr>
+                                  <td className="py-3 px-3 font-semibold text-rose-400 font-sans">FAKE (1)</td>
+                                  <td className="py-3 px-3 text-slate-200">{(metrics.per_class_metrics.FAKE.precision * 100).toFixed(2)}%</td>
+                                  <td className="py-3 px-3 text-slate-200">{(metrics.per_class_metrics.FAKE.recall * 100).toFixed(2)}%</td>
+                                  <td className="py-3 px-3 text-slate-200">{(metrics.per_class_metrics.FAKE.f1_score * 100).toFixed(2)}%</td>
+                                  <td className="py-3 px-3 text-slate-400">{metrics.per_class_metrics.FAKE.support}</td>
+                                </tr>
+                                {metrics.macro_avg && (
+                                  <tr className="bg-navy-950/40 text-slate-300 font-sans text-[11px]">
+                                    <td className="py-2.5 px-3 font-bold">Macro Average</td>
+                                    <td className="py-2.5 px-3 font-mono">{(metrics.macro_avg.precision * 100).toFixed(2)}%</td>
+                                    <td className="py-2.5 px-3 font-mono">{(metrics.macro_avg.recall * 100).toFixed(2)}%</td>
+                                    <td className="py-2.5 px-3 font-mono">{(metrics.macro_avg.f1_score * 100).toFixed(2)}%</td>
+                                    <td className="py-2.5 px-3 font-mono">{metrics.test_samples}</td>
+                                  </tr>
+                                )}
+                                {metrics.weighted_avg && (
+                                  <tr className="bg-navy-950/60 text-slate-300 font-sans text-[11px]">
+                                    <td className="py-2.5 px-3 font-bold">Weighted Average</td>
+                                    <td className="py-2.5 px-3 font-mono">{(metrics.weighted_avg.precision * 100).toFixed(2)}%</td>
+                                    <td className="py-2.5 px-3 font-mono">{(metrics.weighted_avg.recall * 100).toFixed(2)}%</td>
+                                    <td className="py-2.5 px-3 font-mono">{(metrics.weighted_avg.f1_score * 100).toFixed(2)}%</td>
+                                    <td className="py-2.5 px-3 font-mono">{metrics.test_samples}</td>
+                                  </tr>
+                                )}
+                              </tbody>
+                            </table>
+                          </div>
+                        ) : (
+                          <div className="text-xs text-slate-400">Classification report loading...</div>
+                        )}
+                      </div>
+
+                    </div>
+
+                    {/* Dataset & Architecture Specifications */}
+                    <div className="bg-navy-900/80 border border-navy-800 rounded-2xl p-6 shadow space-y-4">
+                      <h3 className="text-sm font-bold uppercase tracking-wider text-white">
+                        Dataset Specifications & Pipeline Architecture
+                      </h3>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 text-xs font-mono">
+                        <div className="p-3.5 bg-navy-950 rounded-xl border border-navy-800">
+                          <span className="text-slate-500 block font-sans text-[11px]">Total Dataset Corpus</span>
+                          <span className="text-lg font-bold text-white">{metrics.total_samples} samples</span>
+                          <span className="text-slate-400 block text-[10px]">240 Real / 210 Fake</span>
+                        </div>
+                        <div className="p-3.5 bg-navy-950 rounded-xl border border-navy-800">
+                          <span className="text-slate-500 block font-sans text-[11px]">Training Set Partition (80%)</span>
+                          <span className="text-lg font-bold text-white">{metrics.train_samples} samples</span>
+                          <span className="text-slate-400 block text-[10px]">Exclusively fitted</span>
+                        </div>
+                        <div className="p-3.5 bg-navy-950 rounded-xl border border-navy-800">
+                          <span className="text-slate-500 block font-sans text-[11px]">Testing Holdout Set (20%)</span>
+                          <span className="text-lg font-bold text-white">{metrics.test_samples} samples</span>
+                          <span className="text-slate-400 block text-[10px]">Unseen evaluation</span>
+                        </div>
+                        <div className="p-3.5 bg-navy-950 rounded-xl border border-navy-800">
+                          <span className="text-slate-500 block font-sans text-[11px]">Feature Extraction</span>
+                          <span className="text-sm font-bold text-indigo-400 block truncate">TF-IDF (1-2 N-grams)</span>
+                          <span className="text-slate-400 block text-[10px]">5,000 max features</span>
+                        </div>
+                      </div>
+                    </div>
+
+                  </div>
+                ) : (
+                  <div className="p-12 text-center text-slate-400">Loading model evaluation metrics...</div>
+                )}
+
+              </div>
+            )}
+
+            {/* TAB 3: ANALYSIS HISTORY & AUDIT LOG */}
+            {activeTab === 'history' && (
+              <div className="space-y-6 animate-fade-in">
+                
+                {/* History Header & Controls */}
+                <div className="bg-navy-900/80 border border-navy-800 rounded-2xl p-6 shadow-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                  <div>
+                    <h2 className="text-xl sm:text-2xl font-bold text-white tracking-tight flex items-center gap-2">
+                      <svg className="w-6 h-6 text-brand-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                      </svg>
+                      Analysis History & Saved Reports
+                    </h2>
+                    <p className="text-xs text-slate-400 mt-1">
+                      Stored locally in your browser session ({history.length} saved records).
+                    </p>
+                  </div>
+
+                  {history.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={clearAllHistory}
+                      className="px-3.5 py-2 text-xs font-semibold text-rose-400 bg-rose-950/40 border border-rose-800/40 hover:bg-rose-900/40 rounded-xl transition"
+                    >
+                      Clear All History
+                    </button>
+                  )}
+                </div>
+
+                {/* Search & Filter Bar */}
+                <div className="flex flex-col sm:flex-row gap-3">
+                  <div className="flex-1 relative">
+                    <input
+                      type="text"
+                      value={historySearch}
+                      onChange={(e) => setHistorySearch(e.target.value)}
+                      placeholder="Search saved analysis history by title, content, or domain..."
+                      className="w-full bg-navy-900/90 border border-navy-800 rounded-xl px-4 py-2.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-brand-500/80"
+                    />
+                  </div>
+
+                  <div className="flex items-center space-x-1.5 bg-navy-900 p-1 rounded-xl border border-navy-800 text-xs">
+                    {['ALL', 'REAL', 'FAKE'].map(filter => (
+                      <button
+                        key={filter}
+                        type="button"
+                        onClick={() => setHistoryFilter(filter)}
+                        className={`px-3 py-1.5 rounded-lg font-medium transition ${
+                          historyFilter === filter 
+                            ? 'bg-brand-600 text-white shadow' 
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {filter}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* History Item Cards */}
+                {filteredHistory.length > 0 ? (
+                  <div className="space-y-3">
+                    {filteredHistory.map((item) => (
+                      <div
+                        key={item.id}
+                        className="p-4 sm:p-5 bg-navy-900/70 border border-navy-800/80 hover:border-navy-700 rounded-xl transition flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 group"
+                      >
+                        <div className="space-y-1.5 flex-1 min-w-0">
+                          <div className="flex items-center space-x-2">
+                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                              item.label === 'REAL'
+                                ? 'bg-emerald-950/60 border-emerald-600/40 text-emerald-300'
+                                : 'bg-rose-950/60 border-rose-600/40 text-rose-300'
+                            }`}>
+                              {item.predicted_class}
+                            </span>
+                            <span className="text-[11px] text-slate-500 font-mono">
+                              {new Date(item.timestamp).toLocaleString()}
+                            </span>
+                            {item.domain && (
+                              <span className="text-[11px] text-brand-400 font-mono">
+                                • {item.domain}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-sm font-medium text-slate-200 truncate">
+                            {item.title_snippet}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center space-x-3 w-full sm:w-auto justify-between sm:justify-end">
+                          <div className="text-right">
+                            <span className="text-[10px] text-slate-400 uppercase block">Credibility</span>
+                            <span className="text-base font-bold font-mono text-white">
+                              {item.credibility_score}<span className="text-xs text-slate-500">/100</span>
+                            </span>
+                          </div>
+
+                          <div className="flex items-center space-x-1.5">
+                            <button
+                              type="button"
+                              onClick={() => reloadFromHistory(item)}
+                              className="px-3 py-1.5 text-xs font-semibold bg-brand-600/20 hover:bg-brand-600/30 text-brand-300 border border-brand-500/30 rounded-lg transition"
+                            >
+                              Inspect
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deleteHistoryItem(item.id)}
+                              className="p-1.5 text-slate-500 hover:text-rose-400 transition"
+                              title="Delete record"
+                            >
+                              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                              </svg>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="p-12 text-center border-2 border-dashed border-navy-800 rounded-2xl text-slate-500 text-xs">
+                    {history.length === 0 ? "No analysis history recorded yet. Run analyses in the News Analyzer to build your history log." : "No records match your search filter."}
+                  </div>
+                )}
+
+              </div>
+            )}
+
+          </main>
+
+          {/* PRINTABLE REPORT MODAL */}
+          {printModalOpen && result && (
+            <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+              <div className="bg-navy-950 border border-navy-800 rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 sm:p-8 space-y-6 shadow-2xl">
+                <div className="flex justify-between items-center pb-4 border-b border-navy-800 no-print">
+                  <h3 className="text-base font-bold text-white">Analysis Report Preview</h3>
+                  <button
+                    type="button"
+                    onClick={() => setPrintModalOpen(false)}
+                    className="text-slate-400 hover:text-white"
+                  >
+                    ✕
+                  </button>
+                </div>
+
+                {/* Printable Document Area */}
+                <div className="space-y-4 print-card text-slate-200">
+                  <div className="border-b border-slate-700 pb-3">
+                    <h2 className="text-xl font-bold text-white">Fake News Detector — AI XAI 1.0 Report</h2>
+                    <p className="text-xs text-slate-400">Generated on {result.analysis_timestamp}</p>
+                  </div>
+
+                  <div className="space-y-2 text-xs">
+                    <div><strong className="text-slate-400">Classification:</strong> {result.predicted_class} ({result.confidence}% Confidence)</div>
+                    <div><strong className="text-slate-400">Credibility Rating:</strong> {result.credibility_score} / 100</div>
+                    <div><strong className="text-slate-400">Real Probability:</strong> {(result.real_probability * 100).toFixed(1)}% | <strong className="text-slate-400">Fake Probability:</strong> {(result.fake_probability * 100).toFixed(1)}%</div>
+                    <div><strong className="text-slate-400">Decision Function Score (z):</strong> {result.decision_score}</div>
+                    {result.article_title && <div><strong className="text-slate-400">Article Title:</strong> {result.article_title}</div>}
+                    {result.domain && <div><strong className="text-slate-400">Source Domain:</strong> {result.domain}</div>}
+                  </div>
+
+                  <div className="p-3 bg-navy-900 border border-navy-800 rounded-lg text-xs leading-relaxed">
+                    <strong className="text-slate-300 block mb-1">Summary Explanation:</strong>
+                    {result.summary_verdict}
+                  </div>
+
+                  {result.top_fake_contributors && result.top_fake_contributors.length > 0 && (
+                    <div className="text-xs">
+                      <strong className="text-rose-400 block mb-1">Key Signals Supporting Deceptive / Fake:</strong>
+                      <div className="font-mono text-[11px] text-slate-300">
+                        {result.top_fake_contributors.slice(0, 5).map(c => `${c.feature} (+${c.contribution})`).join(', ')}
+                      </div>
+                    </div>
+                  )}
+
+                  {result.top_real_contributors && result.top_real_contributors.length > 0 && (
+                    <div className="text-xs">
+                      <strong className="text-emerald-400 block mb-1">Key Signals Supporting Credible / Real:</strong>
+                      <div className="font-mono text-[11px] text-slate-300">
+                        {result.top_real_contributors.slice(0, 5).map(c => `${c.feature} (${c.contribution})`).join(', ')}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="p-3 bg-amber-950/30 border border-amber-900/40 rounded-lg text-[11px] text-amber-200 leading-relaxed">
+                    <strong>Disclaimer:</strong> {result.ai_disclaimer}
+                  </div>
+                </div>
+
+                <div className="flex justify-end space-x-3 pt-4 border-t border-navy-800 no-print">
+                  <button
+                    type="button"
+                    onClick={() => setPrintModalOpen(false)}
+                    className="px-4 py-2 text-xs font-semibold text-slate-400 hover:text-white"
+                  >
+                    Close
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="px-5 py-2 text-xs font-semibold bg-brand-600 hover:bg-brand-500 text-white rounded-xl shadow transition"
+                  >
+                    Print Report / Save PDF
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* FOOTER */}
+          <footer className="border-t border-navy-800 bg-navy-950/80 py-6 mt-12 no-print">
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
+              <div className="flex items-center space-x-2">
+                <span className="font-bold text-slate-400">Fake News Detector</span>
+                <span>•</span>
+                <span>Explainable AI (XAI 1.0)</span>
+                <span>•</span>
+                <span>Final-Year B.Tech CSE Project</span>
+              </div>
+              <div className="flex items-center space-x-3 text-[11px] font-mono">
+                <span>FastAPI</span>
+                <span>•</span>
+                <span>Scikit-Learn (TF-IDF + Logistic Regression)</span>
+                <span>•</span>
+                <span>React 18</span>
+              </div>
+            </div>
+          </footer>
+
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>

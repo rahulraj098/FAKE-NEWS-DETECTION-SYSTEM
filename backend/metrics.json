@@ -1,0 +1,80 @@
+{
+  "accuracy": 0.9556,
+  "precision": 0.9524,
+  "recall": 0.9524,
+  "f1_score": 0.9524,
+  "macro_avg": {
+    "precision": 0.9554,
+    "recall": 0.9554,
+    "f1_score": 0.9554
+  },
+  "weighted_avg": {
+    "precision": 0.9556,
+    "recall": 0.9556,
+    "f1_score": 0.9556
+  },
+  "per_class_metrics": {
+    "REAL": {
+      "label_id": 0,
+      "precision": 0.9583,
+      "recall": 0.9583,
+      "f1_score": 0.9583,
+      "support": 48
+    },
+    "FAKE": {
+      "label_id": 1,
+      "precision": 0.9524,
+      "recall": 0.9524,
+      "f1_score": 0.9524,
+      "support": 42
+    }
+  },
+  "total_samples": 450,
+  "train_samples": 360,
+  "test_samples": 90,
+  "split_ratio": "80:20 (80% Train, 20% Test)",
+  "class_distribution": {
+    "total": {
+      "REAL": 240,
+      "FAKE": 210
+    },
+    "train": {
+      "REAL": 192,
+      "FAKE": 168
+    },
+    "test": {
+      "REAL": 48,
+      "FAKE": 42
+    }
+  },
+  "confusion_matrix": [
+    [
+      46,
+      2
+    ],
+    [
+      2,
+      40
+    ]
+  ],
+  "confusion_matrix_labels": {
+    "rows_actual": [
+      "REAL (0)",
+      "FAKE (1)"
+    ],
+    "columns_predicted": [
+      "REAL (0)",
+      "FAKE (1)"
+    ],
+    "tn": 46,
+    "fp": 2,
+    "fn": 2,
+    "tp": 40
+  },
+  "model_type": "LogisticRegression (C=5.0, balanced) + TF-IDF (1-2 n-grams)",
+  "pipeline_stages": [
+    "TfidfVectorizer(max_features=5000, ngram=(1,2))",
+    "LogisticRegression(C=5.0)"
+  ],
+  "metric_averaging": "Binary (Positive class = FAKE, Label 1) with full Macro & Weighted breakdown"
+}
